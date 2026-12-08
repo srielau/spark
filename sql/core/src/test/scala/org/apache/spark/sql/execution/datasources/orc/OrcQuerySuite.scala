@@ -163,6 +163,41 @@ abstract class OrcQueryTest extends OrcTest {
         "`varchar_leaf`:string>>")
   }
 
+  test("SPARK-62156: ORC OBJECT reconstruction validates attribute names") {
+    val rewriteMethod = OrcUtils.getClass.getDeclaredMethod(
+      "orcReadSchemaWithoutCharVarchar", classOf[DataType])
+    rewriteMethod.setAccessible(true)
+    def rewrite(schema: StructType): DataType = {
+      try rewriteMethod.invoke(OrcUtils, schema).asInstanceOf[DataType] catch {
+        case e: java.lang.reflect.InvocationTargetException => throw e.getCause
+      }
+    }
+    // The feature flag does not gate decoding of persisted OBJECT schemas.
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "false",
+        SQLConf.CASE_SENSITIVE.key -> "true") {
+      val objectType = SqlObjectType(Array(
+        StructField("a", CharType(3)), StructField("A", IntegerType)))
+      val requested = StructType(Seq(StructField("o", objectType)))
+      // Decodes in a case-sensitive session.
+      assert(DataType.fromJson(requested.json) === requested)
+      assert(rewrite(requested) === StructType(Seq(StructField("o", SqlObjectType(Array(
+        StructField("a", StringType), StructField("A", IntegerType)))))))
+      // Fails in a case-insensitive session.
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        Seq(
+          (() => DataType.fromJson(requested.json), "CHAR(3)"),
+          (() => rewrite(requested), "STRING")).foreach { case (f, aType) =>
+          checkError(
+            exception = intercept[AnalysisException](f()),
+            condition = "OBJECT_DUPLICATE_ATTRIBUTE",
+            parameters = Map(
+              "attributeName" -> "`A`", "objectType" -> ("\"OBJECT<a: " + aType + ", A: INT>\"")))
+        }
+      }
+    }
+  }
+
   test("unrequested ORC footer inference remains STRUCT") {
     val innerStruct = StructType(Seq(StructField("leaf", IntegerType)))
     val outerStruct = StructType(Seq(StructField("nested", innerStruct)))

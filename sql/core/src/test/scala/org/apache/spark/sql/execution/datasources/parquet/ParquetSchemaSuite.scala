@@ -1015,6 +1015,45 @@ class ParquetSchemaSuite extends ParquetSchemaTest {
     assert(convertedOuter.fields.head.dataType.isInstanceOf[SqlObjectType])
   }
 
+  test("SPARK-62156: Parquet OBJECT reconstruction validates attribute names") {
+    val parquetSchema = MessageTypeParser.parseMessageType(
+      """message root {
+        |  optional group o {
+        |    optional int32 a;
+        |    optional int32 A;
+        |  }
+        |}
+        |""".stripMargin)
+    // The feature flag does not gate decoding of persisted OBJECT schemas.
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "false",
+        SQLConf.CASE_SENSITIVE.key -> "true") {
+      val objectType = SqlObjectType(Array(
+        StructField("a", IntegerType), StructField("A", IntegerType)))
+      val requested = StructType(Seq(StructField("o", objectType)))
+      val persisted = requested.json
+      // Decodes in a case-sensitive session.
+      assert(DataType.fromJson(persisted) === requested)
+      assert(ParquetReadSupport.expandUDT(requested) === requested)
+      assert(new ParquetToSparkSchemaConverter(caseSensitive = true)
+        .convertParquetColumn(parquetSchema, Some(requested)).sparkType === requested)
+      // Fails in a case-insensitive session.
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        Seq(
+          () => DataType.fromJson(persisted),
+          () => ParquetReadSupport.expandUDT(requested),
+          () => new ParquetToSparkSchemaConverter(caseSensitive = true)
+            .convertParquetColumn(parquetSchema, Some(requested))).foreach { f =>
+          checkError(
+            exception = intercept[AnalysisException](f()),
+            condition = "OBJECT_DUPLICATE_ATTRIBUTE",
+            parameters = Map(
+              "attributeName" -> "`A`", "objectType" -> "\"OBJECT<a: INT, A: INT>\""))
+        }
+      }
+    }
+  }
+
   test("DataType string parser compatibility") {
     // This is the generated string from previous versions of the Spark SQL, using the following:
     // val schema = StructType(List(
