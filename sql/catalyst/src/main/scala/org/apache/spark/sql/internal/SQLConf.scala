@@ -900,7 +900,7 @@ object SQLConf {
     buildConf("spark.sql.objectType.enabled")
       .internal()
       .doc("When true, enables creation of OBJECT values.")
-      .version("5.0.0")
+      .version("4.5.0")
       .withBindingPolicy(ConfigBindingPolicy.SESSION)
       .booleanConf
       .createWithDefault(false)
