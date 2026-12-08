@@ -67,7 +67,7 @@ private[sql] object ArrowUtils {
 
       // Complex types - recursively check element types
       case ArrayType(elementType, _) => isSupportedByArrow(elementType)
-      case StructType(fields) => fields.forall(f => isSupportedByArrow(f.dataType))
+      case StructLike(fields) => fields.forall(f => isSupportedByArrow(f.dataType))
       case MapType(keyType, valueType, _) =>
         isSupportedByArrow(keyType) && isSupportedByArrow(valueType)
 
@@ -333,7 +333,7 @@ private[sql] object ArrowUtils {
               largeVarTypes,
               Metadata.empty,
               losslessInternalTypes)).asJava)
-      case StructType(fields) =>
+      case StructLike(fields) =>
         val fieldType =
           new FieldType(nullable, ArrowType.Struct.INSTANCE, null, toArrowMetaData(metadata))
         new Field(
