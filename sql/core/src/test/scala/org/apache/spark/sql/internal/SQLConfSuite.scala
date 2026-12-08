@@ -184,6 +184,14 @@ class SQLConfSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62151: OBJECT type is disabled by default") {
+    val config = SQLConf.OBJECT_TYPE_ENABLED
+    assert(config.key === "spark.sql.objectType.enabled")
+    assert(SQLConf.getConfigEntry(config.key) === config)
+    assert(!config.isPublic)
+    assert(sqlConf.getConf(config) === false)
+  }
+
   test("proto-backed config - OPTIMIZER_MAX_ITERATIONS") {
     // Verify that the config is loaded from the prototext file with correct properties
     val config = SQLConf.OPTIMIZER_MAX_ITERATIONS
