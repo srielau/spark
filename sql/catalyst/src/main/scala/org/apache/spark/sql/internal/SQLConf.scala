@@ -10624,6 +10624,8 @@ class SQLConf extends Serializable with Logging with SqlApiConf {
 
   def timestampNanosTypesEnabled: Boolean = getConf(TIMESTAMP_NANOS_TYPES_ENABLED)
 
+  override def objectTypeEnabled: Boolean = getConf(OBJECT_TYPE_ENABLED)
+
   override def isFileTypeEnabled: Boolean = getConf(FILE_TYPE_ENABLED)
 
   override def optionalReferencesEnabled: Boolean = getConf(OPTIONAL_REFERENCES_ENABLED)
