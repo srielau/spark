@@ -173,16 +173,16 @@ class ParquetWriteSupport extends WriteSupport[InternalRow] with Logging {
 
   override def write(row: InternalRow): Unit = {
     consumeMessage {
-      writeFields(row, shreddedSchema, rootFieldWriters)
+      writeFields(row, shreddedSchema.fields, rootFieldWriters)
     }
   }
 
   private def writeFields(
-      row: InternalRow, schema: StructType, fieldWriters: Array[ValueWriter]): Unit = {
+      row: InternalRow, fields: Array[StructField], fieldWriters: Array[ValueWriter]): Unit = {
     var i = 0
     while (i < row.numFields) {
       if (!row.isNullAt(i)) {
-        consumeField(schema(i).name, i) {
+        consumeField(fields(i).name, i) {
           fieldWriters(i).apply(row, i)
         }
       }
@@ -348,15 +348,15 @@ class ParquetWriteSupport extends WriteSupport[InternalRow] with Logging {
           val variant = new Variant(v.getValue, v.getMetadata)
           val shreddedValues = SparkShreddingUtils.castShredded(variant, variantShreddingSchema)
           consumeGroup {
-            writeFields(shreddedValues, s, fieldWriters)
+            writeFields(shreddedValues, s.fields, fieldWriters)
           }
 
-      case t: StructType =>
+      case StructLike(fields) =>
         val fieldWriters =
-          t.map(_.dataType).map(makeWriter(_, inShredded)).toArray[ValueWriter]
+          fields.map(_.dataType).map(makeWriter(_, inShredded)).toArray[ValueWriter]
         (row: SpecializedGetters, ordinal: Int) =>
           consumeGroup {
-            writeFields(row.getStruct(ordinal, t.length), t, fieldWriters)
+            writeFields(row.getStruct(ordinal, fields.length), fields, fieldWriters)
           }
 
       case t: ArrayType => makeArrayWriter(t, inShredded)
