@@ -35,6 +35,7 @@ SELECT typeof(CAST(NULL AS STRUCT<A INT, a INT, `` INT>));
 -- Constructor forms preserve attribute order and independent value types.
 SET spark.sql.objectType.enabled=true;
 SET spark.sql.caseSensitive=false;
+SET spark.sql.ansi.enabled=true;
 SELECT typeof(object('a', 1, 'b', 2.0));
 SELECT object('a', 1, 'b', 2);
 SELECT object(1 AS a, 2 AS b);

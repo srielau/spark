@@ -4185,7 +4185,9 @@ class AstBuilder extends DataTypeAstBuilder
       operationNotAllowed("Star is not allowed in OBJECT constructors", ctx)
     }
     val names = ctx.names.asScala.map(getIdentifierText).toSeq
-    CreateSqlObject(names.zip(values).flatMap { case (name, value) => Seq(Literal(name), value) })
+    val args = names.zip(values).flatMap { case (name, value) => Seq(Literal(name), value) }
+    // Resolve the built-in under the active session rather than validating during parsing.
+    UnresolvedFunction(Seq("system", "builtin", "object"), args, isDistinct = false)
   }
 
   /**

@@ -194,6 +194,71 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62157: internal OBJECT rows with both analyzers and codegen modes") {
+    Seq(false, true).foreach { singlePass =>
+      Seq(("false", "NO_CODEGEN"), ("true", "CODEGEN_ONLY")).foreach {
+        case (wholeStage, factoryMode) =>
+          withSQLConf(
+              SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+              SQLConf.CASE_SENSITIVE.key -> "false",
+              SQLConf.ANSI_ENABLED.key -> "true",
+              SQLConf.WHOLESTAGE_CODEGEN_ENABLED.key -> wholeStage,
+              SQLConf.CODEGEN_FACTORY_MODE.key -> factoryMode,
+              SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false",
+              SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+              SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> singlePass.toString) {
+            Seq("object('A', id, 'b', id + 1)", "object(id AS A, (id + 1) AS b)")
+              .foreach { expr =>
+                val df = sql(s"SELECT $expr AS o FROM range(2)")
+                val expected = SqlObjectType(Array(
+                  StructField("A", LongType, nullable = false),
+                  StructField("b", LongType, nullable = false)))
+                assert(df.schema.head.dataType == expected)
+                assert(df.queryExecution.optimizedPlan.output.head.dataType == expected)
+                val values = df.queryExecution.executedPlan.executeCollect().map { row =>
+                  val obj = row.getStruct(0, 2)
+                  (obj.getLong(0), obj.getLong(1))
+                }.toSeq.sorted
+                assert(values == Seq((0L, 1L), (1L, 2L)))
+              }
+          }
+      }
+    }
+  }
+
+  test("SPARK-62157: alias attributes use the active case-sensitive resolver") {
+    Seq(false, true).foreach { singlePass =>
+      withSQLConf(
+          SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+          SQLConf.CASE_SENSITIVE.key -> "true",
+          SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false",
+          SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+          SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> singlePass.toString) {
+        val df = sql("SELECT object(1 AS A, 2 AS a) AS o")
+        val fields = df.schema.head.dataType.asInstanceOf[SqlObjectType].fields
+        assert(fields.map(_.name).toSeq == Seq("A", "a"))
+        val result = df.queryExecution.executedPlan.executeCollect()
+        val value = result.head.getStruct(0, 2)
+        assert(value.getInt(0) == 1 && value.getInt(1) == 2)
+      }
+    }
+  }
+
+  test("SPARK-62157: pretyped OBJECT internal rows remain readable with creation disabled") {
+    val objType = withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      SqlObjectType(Array(StructField("a", IntegerType, nullable = false)))
+    }
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "false") {
+      val output = AttributeReference("o", objType, nullable = false)()
+      val relation = LocalRelation(Seq(output), Seq(InternalRow(InternalRow(7))))
+      val df = Dataset.ofRows(spark, relation)
+      assert(df.schema.head.dataType == objType)
+      val rows = df.queryExecution.executedPlan.executeCollect()
+      assert(rows.length == 1)
+      assert(rows.head.getStruct(0, 1).getInt(0) == 7)
+    }
+  }
+
   test("array with column name") {
     val df = Seq((0, 1)).toDF("a", "b")
     val row = df.select(array("a", "b")).first()

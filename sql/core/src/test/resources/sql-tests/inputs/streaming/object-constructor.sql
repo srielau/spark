@@ -1,5 +1,6 @@
 --SET spark.sql.objectType.enabled=true
 --SET spark.sql.caseSensitive=false
+--SET spark.sql.ansi.enabled=true
 
 DROP TABLE IF EXISTS streaming_sql_object_constructor_source;
 DROP TABLE IF EXISTS streaming_sql_object_constructor_sink;

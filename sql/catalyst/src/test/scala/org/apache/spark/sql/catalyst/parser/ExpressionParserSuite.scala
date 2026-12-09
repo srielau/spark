@@ -124,7 +124,8 @@ class ExpressionParserSuite extends AnalysisTest {
       UnresolvedFunction("object", Seq(Literal("a"), Literal(1)), isDistinct = false))
     assertEqual("object()", UnresolvedFunction("object", Nil, isDistinct = false))
     assertEqual("object(1 AS a, 2 AS b)",
-      CreateSqlObject(Seq(Literal("a"), Literal(1), Literal("b"), Literal(2))))
+      UnresolvedFunction(Seq("system", "builtin", "object"),
+        Seq(Literal("a"), Literal(1), Literal("b"), Literal(2)), isDistinct = false))
     Seq("object(1 AS a, 2)", "object('a', 1 AS b)", "object(1 AS (a, b))",
       "object(* AS a)", "object(*)").foreach(parseException)
   }
