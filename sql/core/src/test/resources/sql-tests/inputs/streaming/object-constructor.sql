@@ -19,3 +19,5 @@ SELECT * FROM streaming_sql_object_constructor_sink ORDER BY id;
 
 DROP TABLE streaming_sql_object_constructor_source;
 DROP TABLE streaming_sql_object_constructor_sink;
+
+SELECT typeof(object());

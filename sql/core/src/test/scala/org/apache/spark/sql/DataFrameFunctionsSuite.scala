@@ -260,6 +260,17 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62157: OBJECT and named_struct infer the same numeric field types") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true", SQLConf.ANSI_ENABLED.key -> "true") {
+      val obj = sql("SELECT object('a', 1, 'b', 2.0) AS o")
+        .schema.head.dataType.asInstanceOf[SqlObjectType]
+      val struct = sql("SELECT named_struct('a', 1, 'b', 2.0) AS s")
+        .schema.head.dataType.asInstanceOf[StructType]
+      assert(obj.fields.map(_.dataType).toSeq == struct.fields.map(_.dataType).toSeq)
+      assert(obj.fields(1).dataType == DecimalType(2, 1))
+    }
+  }
+
   test("SPARK-62157: pretyped OBJECT internal rows remain readable with creation disabled") {
     val objType = withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
       SqlObjectType(Array(StructField("a", IntegerType, nullable = false)))

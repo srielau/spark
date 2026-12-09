@@ -24,7 +24,7 @@ import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.analysis.{caseSensitiveResolution, Resolver, TypeCheckResult, UnresolvedExtractValue}
 import org.apache.spark.sql.catalyst.analysis.TypeCheckResult.DataTypeMismatch
 import org.apache.spark.sql.catalyst.dsl.expressions._
-import org.apache.spark.sql.catalyst.expressions.codegen.CodegenContext
+import org.apache.spark.sql.catalyst.expressions.codegen.{CodegenContext, GenerateUnsafeProjection}
 import org.apache.spark.sql.catalyst.util._
 import org.apache.spark.sql.catalyst.util.TypeUtils.ordinalNumber
 import org.apache.spark.sql.errors.QueryCompilationErrors
@@ -932,6 +932,7 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
         StructField("Count", IntegerType, nullable = false),
         StructField("label", StringType, nullable = true)))
       assert(!obj.nullable)
+      assert(GenerateUnsafeProjection.canSupport(obj.dataType))
       checkEvaluation(obj, create_row(12, null), row)
       checkEvaluation(CreateSqlObject(Nil), create_row())
 
