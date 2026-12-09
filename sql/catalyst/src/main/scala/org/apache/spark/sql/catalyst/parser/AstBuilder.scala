@@ -4179,6 +4179,15 @@ class AstBuilder extends DataTypeAstBuilder
     CreateStruct.create(ctx.argument.asScala.map(expression).toSeq)
   }
 
+  override def visitObjectConstructor(ctx: ObjectConstructorContext): Expression = withOrigin(ctx) {
+    val values = ctx.values.asScala.map(expression).toSeq
+    if (values.exists(_.isInstanceOf[Star])) {
+      operationNotAllowed("Star is not allowed in OBJECT constructors", ctx)
+    }
+    val names = ctx.names.asScala.map(getIdentifierText).toSeq
+    CreateSqlObject(names.zip(values).flatMap { case (name, value) => Seq(Literal(name), value) })
+  }
+
   /**
    * Create a [[First]] expression.
    */
@@ -4548,6 +4557,9 @@ class AstBuilder extends DataTypeAstBuilder
         Seq(Literal(1))
       case expressions =>
         expressions
+    }
+    if (name.equalsIgnoreCase("object") && arguments.exists(_.isInstanceOf[Star])) {
+      operationNotAllowed("Star is not allowed in OBJECT constructors", ctx)
     }
     val order = ctx.sortItem.asScala.map(visitSortItem)
     val filter = Option(ctx.where).map(expression(_))

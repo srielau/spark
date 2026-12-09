@@ -787,6 +787,7 @@ object FunctionRegistry {
   private def structExpressions: Seq[FunctionRegistryEntry] = Seq(
     // struct functions
     expression[CreateNamedStruct]("named_struct"),
+    expression[CreateSqlObject]("object"),
     CreateStruct.registryEntry
   )
 

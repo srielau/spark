@@ -921,6 +921,33 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     )
   }
 
+  test("SPARK-62157: OBJECT construction uses struct layout and preserves field types") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.CASE_SENSITIVE.key -> "false") {
+      val row = create_row(12, null)
+      val value = BoundReference(0, IntegerType, nullable = false)
+      val nullableValue = BoundReference(1, StringType, nullable = true)
+      val obj = CreateSqlObject(Seq(Literal("Count"), value, Literal("label"), nullableValue))
+      assert(obj.dataType.fields.toSeq == Seq(
+        StructField("Count", IntegerType, nullable = false),
+        StructField("label", StringType, nullable = true)))
+      assert(!obj.nullable)
+      checkEvaluation(obj, create_row(12, null), row)
+      checkEvaluation(CreateSqlObject(Nil), create_row())
+
+      assert(CreateSqlObject(Seq(Literal(1), Literal(2))).checkInputDataTypes().isFailure)
+      assert(CreateSqlObject(Seq(Literal.create(null, StringType), Literal(2)))
+        .checkInputDataTypes().isFailure)
+      intercept[AnalysisException] {
+        CreateSqlObject(Seq(Literal("A"), Literal(1), Literal("a"), Literal(2)))
+          .checkInputDataTypes()
+      }
+      intercept[AnalysisException] {
+        CreateSqlObject(Seq(Literal(""), Literal(1))).checkInputDataTypes()
+      }
+    }
+  }
+
   test("SPARK-57736: CreateNamedStruct.dataType is null-safe when a field name is null") {
     // Accessing `dataType` must not throw an NPE even though a null field name is invalid input.
     val struct = CreateNamedStruct(Seq(Literal.create(null, StringType), Literal(1)))

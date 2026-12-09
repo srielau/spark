@@ -131,7 +131,8 @@ class ExpressionsSchemaSuite extends SharedSparkSession {
             // parse_sql and the INTERPOLATE functions need their feature flags.
             withSQLConf(
                 SQLConf.PARSE_SQL_ENABLED.key -> true.toString,
-                SQLConf.INTERPOLATE_FUNCTIONS_ENABLED.key -> true.toString) {
+                SQLConf.INTERPOLATE_FUNCTIONS_ENABLED.key -> true.toString,
+                SQLConf.OBJECT_TYPE_ENABLED.key -> true.toString) {
               val df = spark.sql(sql)
               val escapedSql = sql.replaceAll("\\|", "&#124;")
               val schema = df.schema.catalogString.replaceAll("\\|", "&#124;")
