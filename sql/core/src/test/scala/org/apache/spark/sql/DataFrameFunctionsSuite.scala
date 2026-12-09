@@ -271,6 +271,31 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62157: both analyzers gate constructors and validate alias names") {
+    Seq(false, true).foreach { singlePass =>
+      withSQLConf(
+          SQLConf.CASE_SENSITIVE.key -> "false",
+          SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false",
+          SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+          SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> singlePass.toString) {
+        withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+          Seq("SELECT object(1 AS A, 2 AS a)", "SELECT object(1 AS ``)").foreach { query =>
+            intercept[AnalysisException] { sql(query) }
+          }
+        }
+        withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "false") {
+          Seq("SELECT object('a', 1)", "SELECT object(1 AS a)", "SELECT object()")
+            .foreach { query =>
+              val error = intercept[SparkException] { sql(query) }
+              assert(error.getCondition == "FEATURE_NOT_ENABLED")
+            }
+          QueryTest.checkAnswer(sql("SELECT struct(1 AS a)"), Seq(Row(Row(1))),
+            checkToRDD = false)
+        }
+      }
+    }
+  }
+
   test("SPARK-62157: pretyped OBJECT internal rows remain readable with creation disabled") {
     val objType = withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
       SqlObjectType(Array(StructField("a", IntegerType, nullable = false)))
