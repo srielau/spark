@@ -599,7 +599,7 @@ case class CreateNamedStruct(children: Seq[Expression]) extends Expression with 
   since = "4.5.0",
   group = "struct_funcs")
 case class CreateSqlObject(children: Seq[Expression]) extends Expression with NoThrow {
-  private def struct: CreateNamedStruct = CreateNamedStruct(children)
+  @transient private lazy val struct: CreateNamedStruct = CreateNamedStruct(children)
 
   // Preserve the validated type when the analyzed plan is later used by another session.
   private lazy val resolvedDataType: SqlObjectType = SqlObjectType(struct.dataType.fields)
