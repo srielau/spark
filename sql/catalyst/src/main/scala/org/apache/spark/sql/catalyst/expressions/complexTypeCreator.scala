@@ -644,6 +644,26 @@ case class CreateSqlObject(children: Seq[Expression]) extends Expression with No
 }
 
 /**
+ * A flag-neutral, internal, type-preserving creator for pretyped OBJECT values. It evaluates
+ * exactly like its struct-shaped child but reports the declared [[SqlObjectType]], so
+ * explicit-schema encoders serialize Rows into OBJECT-typed values without reusing the
+ * flag-gated `object()` constructor. The child's row layout is identical to STRUCT.
+ */
+case class CreateObjectValue(child: Expression, objectType: SqlObjectType)
+  extends UnaryExpression with NonSQLExpression {
+
+  override def dataType: DataType = objectType
+
+  override def eval(input: InternalRow): Any = child.eval(input)
+
+  override protected def doGenCode(ctx: CodegenContext, ev: ExprCode): ExprCode =
+    defineCodeGen(ctx, ev, c => c)
+
+  override protected def withNewChildInternal(
+      newChild: Expression): CreateObjectValue = copy(child = newChild)
+}
+
+/**
  * Creates a map after splitting the input text into key/value pairs using delimiters
  */
 // scalastyle:off line.size.limit
