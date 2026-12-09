@@ -934,6 +934,12 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       assert(!obj.nullable)
       assert(GenerateUnsafeProjection.canSupport(obj.dataType))
       checkEvaluation(obj, create_row(12, null), row)
+      val nested = CreateSqlObject(Seq(
+        Literal("o"), CreateSqlObject(Seq(Literal("x"), value)),
+        Literal("a"), CreateArray(Seq(value, Literal(3))),
+        Literal("s"), CreateNamedStruct(Seq(Literal("x"), value))))
+      assert(GenerateUnsafeProjection.canSupport(nested.dataType))
+      checkEvaluation(nested, create_row(create_row(12), Seq(12, 3), create_row(12)), row)
       checkEvaluation(CreateSqlObject(Nil), create_row())
 
       checkError(
