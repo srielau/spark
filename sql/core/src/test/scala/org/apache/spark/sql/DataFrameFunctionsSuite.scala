@@ -26,11 +26,12 @@ import scala.util.Random
 import org.apache.spark.{QueryContextType, SparkArrayIndexOutOfBoundsException, SparkException, SparkRuntimeException}
 import org.apache.spark.sql.catalyst.{ExtendedAnalysisException, InternalRow}
 import org.apache.spark.sql.catalyst.analysis.FunctionRegistry
-import org.apache.spark.sql.catalyst.expressions.{ArrayExists, Expression, Literal, UnaryExpression}
+import org.apache.spark.sql.catalyst.expressions.{ArrayExists, AttributeReference, Expression, Literal, UnaryExpression}
 import org.apache.spark.sql.catalyst.expressions.Cast._
 import org.apache.spark.sql.catalyst.expressions.codegen.CodegenFallback
-import org.apache.spark.sql.catalyst.plans.logical.OneRowRelation
+import org.apache.spark.sql.catalyst.plans.logical.{LocalRelation, OneRowRelation}
 import org.apache.spark.sql.catalyst.util.DateTimeTestUtils.{withDefaultTimeZone, UTC}
+import org.apache.spark.sql.classic.Dataset
 import org.apache.spark.sql.errors.QueryCompilationErrors
 import org.apache.spark.sql.execution.{FileSourceScanExec, WholeStageCodegenExec}
 import org.apache.spark.sql.functions._
@@ -124,6 +125,73 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
       + onlyDataFrameFunctions.union(expectedOnlyDataFrameFunctions)
       .diff(onlyDataFrameFunctions.intersect(expectedOnlyDataFrameFunctions))
     )
+  }
+
+  test("SPARK-62157: OBJECT constructor analyzer and execution parity") {
+    Seq(false, true).foreach { singlePass =>
+      withSQLConf(
+          SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+          SQLConf.CASE_SENSITIVE.key -> "false",
+          SQLConf.ANSI_ENABLED.key -> "true",
+          SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false",
+          SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+          SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> singlePass.toString) {
+        val pair = sql("SELECT object('A', id, 'b', id + 1) AS o FROM range(2)")
+        val aliases = sql("SELECT object(id AS A, (id + 1) AS b) AS o FROM range(2)")
+        val fields = pair.schema.head.dataType.asInstanceOf[SqlObjectType].fields
+        assert(fields.map(_.name).toSeq == Seq("A", "b"))
+        assert(fields.map(_.dataType).toSeq == Seq(LongType, LongType))
+        assert(fields.forall(!_.nullable))
+        assert(pair.schema == aliases.schema)
+        val expected = Seq(Row(Row(0L, 1L)), Row(Row(1L, 2L)))
+        QueryTest.checkAnswer(pair, expected, checkToRDD = false)
+        QueryTest.checkAnswer(aliases, expected, checkToRDD = false)
+        val empty = sql("SELECT object() AS o")
+        assert(empty.schema.head.dataType == SqlObjectType(Array.empty[StructField]))
+        QueryTest.checkAnswer(empty, Seq(Row(Row.empty)), checkToRDD = false)
+        val obj = sql("SELECT object('a', 1, 'b', 2.0) AS o")
+          .schema.head.dataType.asInstanceOf[SqlObjectType]
+        val struct = sql("SELECT named_struct('a', 1, 'b', 2.0) AS s")
+          .schema.head.dataType.asInstanceOf[StructType]
+        assert(obj.fields.map(_.dataType).toSeq == struct.fields.map(_.dataType).toSeq)
+        intercept[AnalysisException] {
+          sql("SELECT object('A', 1, 'a', 2)")
+        }
+      }
+    }
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "false") {
+      intercept[SparkException] { sql("SELECT object('a', 1)") }
+      intercept[SparkException] { sql("SELECT object(1 AS a)") }
+      intercept[SparkException] { sql("SELECT object()") }
+      checkAnswer(sql("SELECT struct(1 AS a), named_struct('a', 1)"),
+        Row(Row(1), Row(1)))
+    }
+  }
+
+  test("SPARK-62157: pretyped OBJECT values remain readable when creation is disabled") {
+    val objType = withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      SqlObjectType(Array(StructField("a", IntegerType, nullable = false)))
+    }
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "false") {
+      val output = AttributeReference("o", objType, nullable = false)()
+      val relation = LocalRelation(Seq(output), Seq(InternalRow(InternalRow(7))))
+      val df = Dataset.ofRows(spark, relation)
+      checkAnswer(df, Row(Row(7)))
+      assert(df.schema.head.dataType == objType)
+    }
+  }
+
+  test("SPARK-62157: alternating OBJECT calls retain function shadowing") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "false",
+        SQLConf.SESSION_FUNCTION_RESOLUTION_ORDER.key -> "first") {
+      spark.udf.register("object", (name: String, value: Int) => s"$name:$value")
+      try {
+        checkAnswer(sql("SELECT object('a', 1)"), Row("a:1"))
+      } finally {
+        spark.sessionState.catalog.dropTempFunction("object", ignoreIfNotExists = true)
+      }
+    }
   }
 
   test("array with column name") {
