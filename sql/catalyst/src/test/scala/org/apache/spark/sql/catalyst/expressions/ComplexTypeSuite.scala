@@ -935,6 +935,17 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       checkEvaluation(obj, create_row(12, null), row)
       checkEvaluation(CreateSqlObject(Nil), create_row())
 
+      checkError(
+        exception = intercept[AnalysisException] {
+          CreateSqlObject(Seq(Literal("a"))).checkInputDataTypes()
+        },
+        condition = "WRONG_NUM_ARGS.WITHOUT_SUGGESTION",
+        sqlState = "42605",
+        parameters = Map(
+          "functionName" -> "`object`",
+          "expectedNum" -> "2n (n >= 0)",
+          "actualNum" -> "1",
+          "docroot" -> QueryCompilationErrors.sqlFunctionsDocumentationRoot))
       assert(CreateSqlObject(Seq(Literal(1), Literal(2))).checkInputDataTypes().isFailure)
       assert(CreateSqlObject(Seq(Literal.create(null, StringType), Literal(2)))
         .checkInputDataTypes().isFailure)

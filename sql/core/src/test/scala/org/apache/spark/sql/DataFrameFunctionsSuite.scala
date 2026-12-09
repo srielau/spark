@@ -244,6 +244,22 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62157: isolated session keeps the resolved OBJECT attribute names") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true", SQLConf.CASE_SENSITIVE.key -> "false") {
+      val isolated = spark.newSession()
+      isolated.conf.set(SQLConf.OBJECT_TYPE_ENABLED.key, "true")
+      isolated.conf.set(SQLConf.CASE_SENSITIVE.key, "true")
+      Seq("object('A', 1, 'a', 2)", "object(1 AS A, 2 AS a)").foreach { expr =>
+        val df = isolated.sql(s"SELECT $expr AS o")
+        val fields = df.schema.head.dataType.asInstanceOf[SqlObjectType].fields
+        assert(fields.map(_.name).toSeq == Seq("A", "a"))
+        assert(df.queryExecution.analyzed.toString.nonEmpty)
+        val value = df.queryExecution.executedPlan.executeCollect().head.getStruct(0, 2)
+        assert(value.getInt(0) == 1 && value.getInt(1) == 2)
+      }
+    }
+  }
+
   test("SPARK-62157: pretyped OBJECT internal rows remain readable with creation disabled") {
     val objType = withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
       SqlObjectType(Array(StructField("a", IntegerType, nullable = false)))

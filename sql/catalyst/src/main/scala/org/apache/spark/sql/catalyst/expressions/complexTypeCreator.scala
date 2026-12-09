@@ -586,17 +586,23 @@ case class CreateNamedStruct(children: Seq[Expression]) extends Expression with 
   arguments = """
     Arguments:
       * nameN - A non-null, nonempty foldable STRING expression naming the attribute.
-      * valueN - An expression of any type providing the attribute value.
+      * valueN - An expression of any type providing the attribute value. Values may also be
+          given as `valueN AS nameN`, or no arguments may be supplied for an empty object.
   """,
   examples = """
     Examples:
       > SELECT _FUNC_('a', 1, 'b', 2);
+       {"a":1,"b":2}
+      > SELECT _FUNC_(1 AS a, 2 AS b);
        {"a":1,"b":2}
   """,
   since = "4.5.0",
   group = "struct_funcs")
 case class CreateSqlObject(children: Seq[Expression]) extends Expression with NoThrow {
   private def struct: CreateNamedStruct = CreateNamedStruct(children)
+
+  // Preserve the validated type when the analyzed plan is later used by another session.
+  private lazy val resolvedDataType: SqlObjectType = SqlObjectType(struct.dataType.fields)
 
   override def nullable: Boolean = false
   override def foldable: Boolean = children.size % 2 == 0 && struct.foldable
@@ -611,12 +617,16 @@ case class CreateSqlObject(children: Seq[Expression]) extends Expression with No
           e.eval(EmptyRow) != null)) {
       SqlObjectType(Array.empty[StructField])
     } else {
-      SqlObjectType(struct.dataType.fields)
+      resolvedDataType
     }
   }
 
   override def checkInputDataTypes(): TypeCheckResult = {
     DataTypeErrors.checkObjectTypeEnabled()
+    if (children.size % 2 != 0) {
+      throw QueryCompilationErrors.wrongNumArgsError(
+        toSQLId(prettyName), Seq("2n (n >= 0)"), children.length)
+    }
     val result = struct.checkInputDataTypes()
     if (result.isSuccess) {
       dataType // SqlObjectType applies the shared name validation.

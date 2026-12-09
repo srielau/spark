@@ -53,6 +53,8 @@ SELECT object(CAST(NULL AS STRING), 1);
 SELECT object('', 1);
 SELECT object('a', 1, 'a', 2);
 SELECT object('A', 1, 'a', 2);
+SELECT object(1 AS A, 2 AS a);
+SELECT object(1 AS ``);
 SELECT object(k, 1) FROM VALUES ('a') AS t(k);
 
 -- ASSERT ERROR: alias and alternating forms cannot be mixed.
