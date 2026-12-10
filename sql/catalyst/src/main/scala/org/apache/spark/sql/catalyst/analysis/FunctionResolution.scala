@@ -142,6 +142,21 @@ class FunctionResolution(
     }
   }
 
+  private def deferDisabledObjectBuiltin(nameParts: Seq[String]): Boolean = {
+    nameParts.size == 1 && nameParts.head.equalsIgnoreCase("object") &&
+      !conf.objectTypeEnabled && v1SessionCatalog.isStockBuiltinFunction(nameParts.head)
+  }
+
+  // A disabled constructor must not hide routines that existed before the builtin was added.
+  private def scalarResolutionCandidates(nameParts: Seq[String]): Seq[Seq[String]] = {
+    val candidates = resolutionCandidates(nameParts)
+    if (deferDisabledObjectBuiltin(nameParts)) {
+      candidates.filterNot(isSystemBuiltinCandidate) ++ candidates.filter(isSystemBuiltinCandidate)
+    } else {
+      candidates
+    }
+  }
+
   private def resolveFunctionCandidate(
       nameParts: Seq[String],
       unresolvedFunc: UnresolvedFunction): Option[Expression] = {
@@ -228,7 +243,7 @@ class FunctionResolution(
       // falls through to the full candidate resolution below. This lookup is equivalent to the
       // `system.builtin.<name>` branch of `resolveFunctionCandidate`; keep the two in sync.
       if (unresolvedFunc.nameParts.size == 1 && !unresolvedFunc.isInternal &&
-          builtinFastPathSafe) {
+          builtinFastPathSafe && !deferDisabledObjectBuiltin(unresolvedFunc.nameParts)) {
         val builtin = v1SessionCatalog.resolveScalarFunctionByIdentifier(
           FunctionRegistry.builtinFunctionIdentifier(unresolvedFunc.nameParts.head),
           unresolvedFunc.arguments)
@@ -237,7 +252,7 @@ class FunctionResolution(
         }
       }
 
-      val candidates = resolutionCandidates(unresolvedFunc.nameParts)
+      val candidates = scalarResolutionCandidates(unresolvedFunc.nameParts)
       for (nameParts <- candidates) {
         resolveFunctionCandidate(nameParts, unresolvedFunc) match {
           case Some(expr) => return expr
@@ -404,6 +419,23 @@ class FunctionResolution(
     if (n == 1 && unresolvedFunc.exists(_.isInternal)) {
       return FunctionRegistry.internal.lookupFunction(FunctionIdentifier(nameParts.head))
     }
+    if (deferDisabledObjectBuiltin(nameParts)) {
+      for (candidate <- scalarResolutionCandidates(nameParts)) {
+        if (isSystemCatalogQualified(candidate)) {
+          val ident = v1SessionCatalog.identifierFromSystemNameParts(candidate)
+          val info = ident.flatMap(
+            v1SessionCatalog.lookupFunctionInfoByIdentifier(_, tableFunction = false))
+          if (info.isDefined) return info
+          if (ident.exists(
+              v1SessionCatalog.lookupFunctionInfoByIdentifier(_, tableFunction = true).isDefined)) {
+            return None
+          }
+        } else if (persistentFunctionExists(candidate)) {
+          return None
+        }
+      }
+      return None
+    }
     v1SessionCatalog.identifierFromSystemNameParts(nameParts) match {
       case Some(ident) =>
         v1SessionCatalog.lookupFunctionInfoByIdentifier(ident, tableFunction = false)
@@ -540,7 +572,13 @@ class FunctionResolution(
    * `INVALID_USAGE_OF_STAR_OR_REGEX`. See [[RoutedSqlJsonStarOwner]] for outcomes.
    */
   def selectRoutedSqlJsonDirectStarOwner(nameParts: Seq[String]): RoutedSqlJsonStarOwner = {
-    routedSqlJsonBuiltinName(nameParts) match {
+    val objectName = if (FunctionResolution.isUnqualifiedOrBuiltinFunctionName(
+        nameParts, "object")) {
+      Some("object")
+    } else {
+      None
+    }
+    routedSqlJsonBuiltinName(nameParts).orElse(objectName) match {
       case None => RoutedSqlJsonStarOwner.NoBinding
       case Some(name) => routedSqlJsonStarOwnerFromPath(nameParts, name)
     }
@@ -556,7 +594,7 @@ class FunctionResolution(
   private def routedSqlJsonStarOwnerFromPath(
       nameParts: Seq[String],
       name: String): RoutedSqlJsonStarOwner = {
-    for (candidate <- resolutionCandidates(nameParts)) {
+    for (candidate <- scalarResolutionCandidates(nameParts)) {
       if (isSystemBuiltinCandidate(candidate)) {
         return if (v1SessionCatalog.isStockBuiltinFunction(name)) {
           RoutedSqlJsonStarOwner.RejectStockBuiltin

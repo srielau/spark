@@ -186,6 +186,19 @@ class SessionCatalog(
       }
     }
 
+  private def disabledObjectBuiltin(name: String): Boolean = {
+    name.equalsIgnoreCase("object") && !conf.objectTypeEnabled && isStockBuiltinFunction(name)
+  }
+
+  private def scalarFunctionKindsInResolutionOrder(name: String): Seq[SessionFunctionKind] = {
+    val kinds = sessionFunctionKindsInResolutionOrder
+    if (disabledObjectBuiltin(name)) {
+      kinds.filterNot(_ == Builtin) ++ kinds.filter(_ == Builtin)
+    } else {
+      kinds
+    }
+  }
+
   /**
    * True iff the effective SQL PATH searches `system.session` before `system.builtin`. Used
    * to gate the security check that blocks temporary functions from silently shadowing a
@@ -2221,7 +2234,7 @@ class SessionCatalog(
       val funcName = func.funcName
       // Check if function exists in builtin namespace (extensions are stored as builtins)
       val builtinIdent = FunctionRegistry.builtinFunctionIdentifier(funcName)
-      if (functionRegistry.functionExists(builtinIdent) ||
+      if ((functionRegistry.functionExists(builtinIdent) && !disabledObjectBuiltin(funcName)) ||
           tableFunctionRegistry.functionExists(builtinIdent)) {
         throw QueryCompilationErrors.functionAlreadyExistsError(func)
       }
@@ -2367,7 +2380,7 @@ class SessionCatalog(
         val funcName = function.name.funcName
         // Check if function exists in builtin namespace (extensions are stored as builtins)
         val builtinIdent = FunctionRegistry.builtinFunctionIdentifier(funcName)
-        if (functionRegistry.functionExists(builtinIdent) ||
+        if ((functionRegistry.functionExists(builtinIdent) && !disabledObjectBuiltin(funcName)) ||
             tableFunctionRegistry.functionExists(builtinIdent)) {
           throw QueryCompilationErrors.functionAlreadyExistsError(function.name)
         }
@@ -2653,7 +2666,12 @@ class SessionCatalog(
 
     val tableFunction = registry eq tableFunctionRegistry
     operatorResult.orElse {
-      sessionFunctionKindsInResolutionOrder.iterator
+      val kinds = if (tableFunction) {
+        sessionFunctionKindsInResolutionOrder
+      } else {
+        scalarFunctionKindsInResolutionOrder(name)
+      }
+      kinds.iterator
         .flatMap(kind => lookupFunctionInfo(kind, name, tableFunction))
         .nextOption()
     }
@@ -2759,7 +2777,7 @@ class SessionCatalog(
    * Resolution order follows the configured path (e.g. builtin then session).
    */
   def resolveBuiltinOrTempFunction(name: String, arguments: Seq[Expression]): Option[Expression] =
-    sessionFunctionKindsInResolutionOrder.iterator
+    scalarFunctionKindsInResolutionOrder(name).iterator
       .flatMap(kind => resolveScalarFunction(kind, name, arguments))
       .nextOption()
 

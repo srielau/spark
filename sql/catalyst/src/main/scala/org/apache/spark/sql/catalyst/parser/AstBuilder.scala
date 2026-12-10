@@ -4560,7 +4560,8 @@ class AstBuilder extends DataTypeAstBuilder
       case expressions =>
         expressions
     }
-    if (name.equalsIgnoreCase("object") && arguments.exists(_.isInstanceOf[Star])) {
+    if (SQLConf.get.objectTypeEnabled && name.equalsIgnoreCase("object") &&
+        arguments.exists(_.isInstanceOf[Star])) {
       operationNotAllowed("Star is not allowed in OBJECT constructors", ctx)
     }
     val order = ctx.sortItem.asScala.map(visitSortItem)
