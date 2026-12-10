@@ -977,6 +977,9 @@ object DecorrelateInnerQuery extends PredicateHelper {
           case d: Distinct =>
             val (newChild, joinCond, outerReferenceMap) =
               decorrelate(d.child, parentOuterReferences, aggregated = true, underSetOp)
+            val addedReferences = (newChild.outputSet -- d.child.outputSet)
+              .intersect(AttributeSet(joinCond.flatMap(_.references)))
+            rejectObjectCorrelationKeys(addedReferences)
             (d.copy(child = newChild), joinCond, outerReferenceMap)
 
           case j @ Join(left, right, joinType, condition, _) =>

@@ -2617,6 +2617,34 @@ class SubquerySuite extends SharedSparkSession
     }
   }
 
+  Seq("EXISTS", "IN").foreach { subqueryType =>
+    test(s"SPARK-62160: correlated DISTINCT with OBJECT keys in $subqueryType") {
+      val predicate = if (subqueryType == "EXISTS") {
+        "EXISTS (SELECT DISTINCT i.id FROM " +
+          "(SELECT id, object('a', id) o FROM range(2)) i WHERE i.o = t.o)"
+      } else {
+        "t.id IN (SELECT DISTINCT i.id FROM " +
+          "(SELECT id, object('a', id) o FROM range(2)) i WHERE i.o = t.o)"
+      }
+      val query = s"SELECT t.id FROM (SELECT id, object('a', id) o FROM range(2)) t " +
+        s"WHERE $predicate"
+      Seq((true, false), (false, false), (true, true)).foreach { case (enabled, legacy) =>
+        withSQLConf(
+            SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+            SQLConf.ANSI_ENABLED.key -> "true",
+            SQLConf.DECORRELATE_INNER_QUERY_ENABLED.key -> enabled.toString,
+            SQLConf.DECORRELATE_EXISTS_IN_SUBQUERY_LEGACY_INCORRECT_COUNT_HANDLING_ENABLED.key ->
+              legacy.toString,
+            SQLConf.PULL_OUT_NESTED_DATA_OUTER_REF_EXPRESSIONS_ENABLED.key -> "false") {
+          checkAnswer(sql(query.replace("i.o = t.o", "i.id = t.id")), Seq(Row(0L), Row(1L)))
+          val e = intercept[AnalysisException] { sql(query).collect() }
+          assert(e.getCondition == "UNSUPPORTED_SUBQUERY_EXPRESSION_CATEGORY." +
+            "UNSUPPORTED_CORRELATED_REFERENCE_DATA_TYPE")
+        }
+      }
+    }
+  }
+
   test("SPARK-40615: Check unsupported data type when decorrelating subqueries") {
     withTempView("v1", "v2") {
       sql(
