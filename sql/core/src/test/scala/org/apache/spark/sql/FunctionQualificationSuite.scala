@@ -128,6 +128,94 @@ class FunctionQualificationSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62157: persistent OBJECT precedes a temporary table function on PATH") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "false",
+        SQLConf.PATH_ENABLED.key -> "true",
+        SQLConf.SESSION_FUNCTION_RESOLUTION_ORDER.key -> "second",
+        SQLConf.ANSI_ENABLED.key -> "true",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> "false",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+        SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false") {
+      withDatabase("object_path_scalar") {
+        sql("CREATE DATABASE object_path_scalar")
+        try {
+          sql("CREATE FUNCTION object_path_scalar.object(a INT) RETURNS INT RETURN a + 100")
+          sql("CREATE TEMPORARY FUNCTION object() RETURNS TABLE(x INT) RETURN SELECT 1")
+          sql("SET PATH = system.builtin, spark_catalog.object_path_scalar, system.session")
+          checkAnswer(sql("SELECT object(1)"), Row(101))
+          sql("SET PATH = system.builtin, system.session, spark_catalog.object_path_scalar")
+          val e = intercept[AnalysisException] { sql("SELECT object(1)") }
+          assert(e.getCondition == "NOT_A_SCALAR_FUNCTION")
+        } finally {
+          sql("SET PATH = DEFAULT_PATH")
+          sql("DROP TEMPORARY FUNCTION IF EXISTS object")
+          sql("DROP FUNCTION IF EXISTS object_path_scalar.object")
+        }
+      }
+    }
+  }
+
+  test("SPARK-62157: DESCRIBE FUNCTION uses the persistent OBJECT PATH winner") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "false",
+        SQLConf.PATH_ENABLED.key -> "true",
+        SQLConf.SESSION_FUNCTION_RESOLUTION_ORDER.key -> "second",
+        SQLConf.ANSI_ENABLED.key -> "true",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> "false",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+        SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false") {
+      withDatabase("object_path_metadata") {
+        sql("CREATE DATABASE object_path_metadata")
+        try {
+          sql("CREATE FUNCTION object_path_metadata.object(a INT) RETURNS INT " +
+            "COMMENT 'path winner' RETURN a + 100")
+          sql("CREATE TEMPORARY FUNCTION object() RETURNS TABLE(x INT) RETURN SELECT 1")
+          sql("SET PATH = system.builtin, spark_catalog.object_path_metadata, system.session")
+          val expected = sql("DESCRIBE FUNCTION object_path_metadata.object").collect().toSeq
+          assert(expected.exists(_.getString(0).contains("object_path_metadata.object")))
+          checkAnswer(sql("DESCRIBE FUNCTION object"), expected)
+          sql("SET PATH = system.session, spark_catalog.object_path_metadata, system.builtin")
+          val temp = sql("DESCRIBE FUNCTION system.session.object").collect().toSeq
+          checkAnswer(sql("DESCRIBE FUNCTION object"), temp)
+          sql("SET PATH = spark_catalog.default")
+          val e = intercept[AnalysisException] { sql("DESCRIBE FUNCTION object") }
+          assert(e.getCondition == "UNRESOLVED_ROUTINE")
+        } finally {
+          sql("SET PATH = DEFAULT_PATH")
+          sql("DROP TEMPORARY FUNCTION IF EXISTS object")
+          sql("DROP FUNCTION IF EXISTS object_path_metadata.object")
+        }
+      }
+    }
+  }
+
+  test("SPARK-62157: current namespace OBJECT with PATH disabled") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "false",
+        SQLConf.PATH_ENABLED.key -> "false",
+        SQLConf.SESSION_FUNCTION_RESOLUTION_ORDER.key -> "second",
+        SQLConf.ANSI_ENABLED.key -> "true",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> "false",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+        SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false") {
+      withDatabase("object_current") {
+        sql("CREATE DATABASE object_current")
+        sql("USE object_current")
+        try {
+          sql("CREATE FUNCTION object(a INT) RETURNS INT RETURN a + 100")
+          checkAnswer(sql("SELECT object(1)"), Row(101))
+          val expected = sql("DESCRIBE FUNCTION object_current.object").collect().toSeq
+          assert(expected.exists(_.getString(0).contains("object_current.object")))
+          checkAnswer(sql("DESCRIBE FUNCTION object"), expected)
+        } finally {
+          sql("DROP FUNCTION IF EXISTS object_current.object")
+          sql("USE default")
+        }
+      }
+    }
+  }
+
   test("SPARK-62157: OBJECT builtin gating and enabled shadowing") {
     Seq(false, true).foreach { singlePass =>
       withSQLConf(
@@ -151,12 +239,24 @@ class FunctionQualificationSuite extends SharedSparkSession {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "false",
         SQLConf.SESSION_FUNCTION_RESOLUTION_ORDER.key -> "second",
-        SQLConf.PATH_ENABLED.key -> "false") {
+        SQLConf.PATH_ENABLED.key -> "false",
+        SQLConf.ANSI_ENABLED.key -> "true",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED.key -> "false",
+        SQLConf.ANALYZER_SINGLE_PASS_RESOLVER_ENABLED_TENTATIVELY.key -> "false",
+        SQLConf.ANALYZER_DUAL_RUN_LEGACY_AND_SINGLE_PASS_RESOLVER.key -> "false") {
       try {
         sql("CREATE TEMPORARY FUNCTION object(a STRING, b INT) RETURNS STRING RETURN a")
         withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
           checkAnswer(sql("SELECT object('a', 1), object(2 AS b), object()"),
             Row(Row(1), Row(2), Row.empty))
+          intercept[AnalysisException] {
+            sql("SELECT `object`(*) FROM VALUES ('a', 1) AS t(a, b)")
+          }
+          intercept[AnalysisException] {
+            sql("SELECT system.builtin.object(*) FROM VALUES ('a', 1) AS t(a, b)")
+          }
+          checkAnswer(sql("SELECT system.session.object(*) FROM VALUES ('a', 1) AS t(a, b)"),
+            Row("a"))
           withSQLConf(SQLConf.SESSION_FUNCTION_RESOLUTION_ORDER.key -> "first") {
             checkAnswer(sql("SELECT object('a', 1), object(2 AS b)"), Row("a", Row(2)))
           }

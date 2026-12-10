@@ -157,6 +157,9 @@ class FunctionResolution(
     }
   }
 
+  private def disabledObjectOwner(nameParts: Seq[String]): Option[Seq[String]] =
+    scalarResolutionCandidates(nameParts).find(candidateOwnsFunction)
+
   private def resolveFunctionCandidate(
       nameParts: Seq[String],
       unresolvedFunc: UnresolvedFunction): Option[Expression] = {
@@ -398,12 +401,23 @@ class FunctionResolution(
       unresolvedFunctionName: UnresolvedFunctionName,
       lookupCatalog: LookupCatalog = this): LogicalPlan = {
     val nameParts = unresolvedFunctionName.multipartIdentifier
-    lookupBuiltinOrTempFunction(nameParts, None)
-      .orElse(lookupBuiltinOrTempTableFunction(nameParts)).map { info =>
+    val deferredObject = deferDisabledObjectBuiltin(nameParts)
+    val candidate = if (deferredObject) {
+      disabledObjectOwner(nameParts).getOrElse(return unresolvedFunctionName)
+    } else {
+      nameParts
+    }
+    val localInfo = if (deferredObject && !isSystemCatalogQualified(candidate)) {
+      None
+    } else {
+      lookupBuiltinOrTempFunction(candidate, None)
+        .orElse(lookupBuiltinOrTempTableFunction(candidate))
+    }
+    localInfo.map { info =>
       ResolvedNonPersistentFunc(nameParts.head, V1Function.metadataOnly(info))
     }.getOrElse {
       val lookupCatalog.CatalogAndIdentifier(catalog, ident) =
-        relationResolution.expandIdentifier(nameParts)
+        relationResolution.expandIdentifier(candidate)
       val fullName = catalog.name +: ident.namespace :+ ident.name
       CatalogV2Util.loadFunction(catalog, ident).map { func =>
         ResolvedPersistentFunc(catalog.asFunctionCatalog, ident, func)
@@ -420,21 +434,9 @@ class FunctionResolution(
       return FunctionRegistry.internal.lookupFunction(FunctionIdentifier(nameParts.head))
     }
     if (deferDisabledObjectBuiltin(nameParts)) {
-      for (candidate <- scalarResolutionCandidates(nameParts)) {
-        if (isSystemCatalogQualified(candidate)) {
-          val ident = v1SessionCatalog.identifierFromSystemNameParts(candidate)
-          val info = ident.flatMap(
-            v1SessionCatalog.lookupFunctionInfoByIdentifier(_, tableFunction = false))
-          if (info.isDefined) return info
-          if (ident.exists(
-              v1SessionCatalog.lookupFunctionInfoByIdentifier(_, tableFunction = true).isDefined)) {
-            return None
-          }
-        } else if (persistentFunctionExists(candidate)) {
-          return None
-        }
+      return disabledObjectOwner(nameParts).filter(isSystemCatalogQualified).flatMap { candidate =>
+        lookupBuiltinOrTempFunction(candidate, unresolvedFunc)
       }
-      return None
     }
     v1SessionCatalog.identifierFromSystemNameParts(nameParts) match {
       case Some(ident) =>
@@ -661,6 +663,16 @@ class FunctionResolution(
   def lookupFunctionType(
       nameParts: Seq[String],
       unresolvedFunc: Option[UnresolvedFunction] = None): FunctionType = {
+
+    if (deferDisabledObjectBuiltin(nameParts) && !unresolvedFunc.exists(_.isInternal)) {
+      return disabledObjectOwner(nameParts) match {
+        case Some(candidate) if !isSystemCatalogQualified(candidate) => FunctionType.Persistent
+        case Some(candidate) if lookupBuiltinOrTempFunction(candidate, None).isDefined =>
+          FunctionType.Local
+        case Some(_) => FunctionType.TableOnly
+        case None => FunctionType.NotFound
+      }
+    }
 
     if (lookupBuiltinOrTempFunction(nameParts, unresolvedFunc).isDefined) {
       return FunctionType.Local
