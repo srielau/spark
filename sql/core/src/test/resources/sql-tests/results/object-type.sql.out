@@ -643,3 +643,163 @@ SELECT named_struct('a', 1, 'b', 2)
 struct<named_struct(a, 1, b, 2):struct<a:int,b:int>>
 -- !query output
 {"a":1,"b":2}
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
+SELECT object('a', 1, 'b', 'x').a
+-- !query schema
+struct<object(a, 1, b, x).a:int>
+-- !query output
+1
+
+
+-- !query
+SELECT object('a', 1, 'b', 'x').B
+-- !query schema
+struct<object(a, 1, b, x).B:string>
+-- !query output
+x
+
+
+-- !query
+SELECT object('a', 1, 'b', 'x').`b`
+-- !query schema
+struct<object(a, 1, b, x).b:string>
+-- !query output
+x
+
+
+-- !query
+SELECT object('n', object('x', 2)).n.x
+-- !query schema
+struct<object(n, object(x, 2)).n.x:int>
+-- !query output
+2
+
+
+-- !query
+SELECT typeof(object('n', object('x', 2)).n)
+-- !query schema
+struct<typeof(object(n, object(x, 2)).n):string>
+-- !query output
+object<x:int>
+
+
+-- !query
+SELECT o.a, t.o.n.x FROM (SELECT object('a', v, 'n', object('x', v + 1)) AS o
+  FROM VALUES (1) AS s(v)) AS t
+-- !query schema
+struct<a:int,x:int>
+-- !query output
+1	2
+
+
+-- !query
+SELECT CAST(NULL AS OBJECT<a INT>).a
+-- !query schema
+struct<CAST(NULL AS OBJECT<a: INT>).a:int>
+-- !query output
+NULL
+
+
+-- !query
+SELECT object('a', CAST(NULL AS INT)).a
+-- !query schema
+struct<object(a, CAST(NULL AS INT)).a:int>
+-- !query output
+NULL
+
+
+-- !query
+SELECT object('a', 1).missing
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`missing`",
+    "fields" : "`a`"
+  }
+}
+
+
+-- !query
+SELECT object('a', 1)[0]
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "INVALID_EXTRACT_FIELD_TYPE",
+  "sqlState" : "42000",
+  "messageParameters" : {
+    "extraction" : "\"0\""
+  }
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	true
+
+
+-- !query
+SELECT object('A', 1, 'a', 2).A, object('A', 1, 'a', 2).a
+-- !query schema
+struct<object(A, 1, a, 2).A:int,object(A, 1, a, 2).a:int>
+-- !query output
+1	2
+
+
+-- !query
+SELECT object('a', 1).A
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`A`",
+    "fields" : "`a`"
+  }
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
+SELECT named_struct('a', 1, 'b', 'x').B
+-- !query schema
+struct<named_struct(a, 1, b, x).B:string>
+-- !query output
+x

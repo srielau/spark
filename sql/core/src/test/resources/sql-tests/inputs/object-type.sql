@@ -75,3 +75,30 @@ SELECT object(1 AS a);
 SELECT object();
 SELECT struct(1 AS a, 2 AS b);
 SELECT named_struct('a', 1, 'b', 2);
+
+-- Field access reads OBJECT attributes as STRUCT fields.
+SET spark.sql.objectType.enabled=true;
+SET spark.sql.caseSensitive=false;
+SELECT object('a', 1, 'b', 'x').a;
+SELECT object('a', 1, 'b', 'x').B;
+SELECT object('a', 1, 'b', 'x').`b`;
+SELECT object('n', object('x', 2)).n.x;
+SELECT typeof(object('n', object('x', 2)).n);
+SELECT o.a, t.o.n.x FROM (SELECT object('a', v, 'n', object('x', v + 1)) AS o
+  FROM VALUES (1) AS s(v)) AS t;
+SELECT CAST(NULL AS OBJECT<a INT>).a;
+SELECT object('a', CAST(NULL AS INT)).a;
+
+-- ASSERT ERROR: missing fields and non-string extraction keys are rejected.
+SELECT object('a', 1).missing;
+SELECT object('a', 1)[0];
+
+-- Field names are case-sensitive under the case-sensitive resolver.
+SET spark.sql.caseSensitive=true;
+SELECT object('A', 1, 'a', 2).A, object('A', 1, 'a', 2).a;
+-- ASSERT ERROR: differently cased field is not found.
+SELECT object('a', 1).A;
+
+-- ASSERT: STRUCT field access is unchanged.
+SET spark.sql.caseSensitive=false;
+SELECT named_struct('a', 1, 'b', 'x').B;
