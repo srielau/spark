@@ -840,16 +840,23 @@ abstract class TypeCoercionHelper {
         (b.left.dataType, b.right.dataType) match {
           case (l: SqlObjectType, r: SqlObjectType) if l.fields.length == r.fields.length =>
             val resolver = SQLConf.get.resolver
-            val common = l.fields.zip(r.fields).foldLeft(Option(ArrayBuffer.empty[StructField])) {
-              case (Some(fields), (lf, rf)) if resolver(lf.name, rf.name) =>
-                findTightestCommonType(lf.dataType, rf.dataType).map { dt =>
-                  fields += lf.copy(dataType = dt,
-                    nullable = lf.nullable || rf.nullable ||
-                      Cast.forceNullable(lf.dataType, dt) || Cast.forceNullable(rf.dataType, dt))
-                }
-              case _ => None
-            }.map(fields => SqlObjectType(fields.toArray))
-            common.map { t =>
+            def commonType(left: DataType, right: DataType): Option[DataType] =
+                (left, right) match {
+              case (lo: SqlObjectType, ro: SqlObjectType) if lo.fields.length == ro.fields.length =>
+                lo.fields.zip(ro.fields).foldLeft(Option(ArrayBuffer.empty[StructField])) {
+                  case (Some(fields), (lf, rf)) if resolver(lf.name, rf.name) =>
+                    commonType(lf.dataType, rf.dataType).map { dt =>
+                      fields += lf.copy(dataType = dt,
+                        nullable = lf.nullable || rf.nullable ||
+                          Cast.forceNullable(lf.dataType, dt) ||
+                          Cast.forceNullable(rf.dataType, dt))
+                    }
+                  case _ => None
+                }.map(fields => SqlObjectType(fields.toArray))
+              case (_: SqlObjectType, _: SqlObjectType) => None
+              case _ => findTightestCommonType(left, right)
+            }
+            commonType(l, r).map { t =>
               def cast(e: Expression): Expression = e.dataType match {
                 case `t` => e
                 case _ =>

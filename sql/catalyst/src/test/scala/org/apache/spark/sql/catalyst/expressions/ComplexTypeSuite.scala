@@ -1108,6 +1108,33 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     checkEvaluation(EqualTo(Literal.create(Row(1), structX), Literal.create(Row(1), structY)), true)
   }
 
+  test("SPARK-62160: tagged nested OBJECT cast runs in interpreted and codegen paths") {
+    val fromInner = SqlObjectType(Array(StructField("x", IntegerType, nullable = false)))
+    val toInner = SqlObjectType(Array(StructField("x", LongType, nullable = false)))
+    val from = SqlObjectType(Array(StructField("n", fromInner, nullable = false)))
+    val to = SqlObjectType(Array(StructField("n", toInner, nullable = false)))
+    val input = BoundReference(0, from, nullable = false)
+    assert(Cast(input, to).checkInputDataTypes().isFailure)
+    val cast = Cast(input, to)
+    cast.setTagValue(Cast.OBJECT_EQUALITY, ())
+    assert(cast.checkInputDataTypes().isSuccess)
+    checkEvaluation(cast, Row(Row(1L)), InternalRow(InternalRow(InternalRow(1))))
+  }
+
+  test("SPARK-62160: OBJECT casts report time zone dependence") {
+    val from = SqlObjectType(Array(StructField("d", DateType)))
+    val to = SqlObjectType(Array(StructField("d", TimestampType)))
+    assert(Cast.needsTimeZone(from, to))
+    assert(!Cast.needsTimeZone(from, from))
+    val child = Literal.create(null, from)
+    val utc = Cast(child, to, Some("UTC"))
+    val pacific = Cast(child, to, Some("America/Los_Angeles"))
+    utc.setTagValue(Cast.OBJECT_EQUALITY, ())
+    pacific.setTagValue(Cast.OBJECT_EQUALITY, ())
+    assert(!utc.contextIndependentFoldable)
+    assert(utc.canonicalized != pacific.canonicalized)
+  }
+
   test("SPARK-57736: CreateNamedStruct.dataType is null-safe when a field name is null") {
     // Accessing `dataType` must not throw an NPE even though a null field name is invalid input.
     val struct = CreateNamedStruct(Seq(Literal.create(null, StringType), Literal(1)))

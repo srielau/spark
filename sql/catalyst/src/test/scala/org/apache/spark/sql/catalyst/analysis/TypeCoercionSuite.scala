@@ -720,6 +720,43 @@ abstract class TypeCoercionSuiteBase extends AnalysisTest {
         op(timestampLiteral, Cast(timestampNTZLiteral, TimestampType)))
     }
   }
+
+  test("SPARK-62160: nested OBJECT equality coercion") {
+    def obj(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    val innerInt = obj(StructField("x", IntegerType, nullable = false))
+    val innerLong = obj(StructField("X", LongType, nullable = true))
+    val outerInt = obj(StructField("n", innerInt, nullable = false))
+    val outerLong = obj(StructField("n", innerLong, nullable = false))
+    val common = obj(StructField("n", obj(StructField("x", LongType)), nullable = false))
+    val left = Literal.create(Row(Row(1)), outerInt)
+    val right = Literal.create(Row(Row(1L)), outerLong)
+    withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+      ruleTest(implicitTypeCastsRule, EqualTo(left, right),
+        EqualTo(Cast(left, common), Cast(right, common)))
+      val nullable = obj(StructField("n", obj(StructField("x", IntegerType)), nullable = false))
+      val nullableLiteral = Literal.create(Row(Row(1)), nullable)
+      ruleTest(implicitTypeCastsRule, EqualTo(left, nullableLiteral),
+        EqualTo(Cast(left, nullable), nullableLiteral))
+      val renamed = obj(StructField("n", obj(StructField("y", LongType))))
+      val renamedLiteral = Literal.create(Row(Row(1L)), renamed)
+      val mismatch = EqualTo(left, renamedLiteral)
+      ruleTest(implicitTypeCastsRule, mismatch, mismatch)
+      assert(mismatch.checkInputDataTypes().isFailure)
+      val ordered = obj(StructField("n", obj(StructField("x", IntegerType),
+        StructField("y", IntegerType))))
+      val reordered = obj(StructField("n", obj(StructField("y", IntegerType),
+        StructField("x", IntegerType))))
+      val orderMismatch = EqualTo(Literal.create(Row(Row(1, 2)), ordered),
+        Literal.create(Row(Row(2, 1)), reordered))
+      ruleTest(implicitTypeCastsRule, orderMismatch, orderMismatch)
+      assert(orderMismatch.checkInputDataTypes().isFailure)
+    }
+    withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+      val mismatch = EqualTo(left, right)
+      ruleTest(implicitTypeCastsRule, mismatch, mismatch)
+      assert(mismatch.checkInputDataTypes().isFailure)
+    }
+  }
 }
 
 class TypeCoercionSuite extends TypeCoercionSuiteBase {

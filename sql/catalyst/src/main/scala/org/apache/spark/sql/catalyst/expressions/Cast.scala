@@ -330,12 +330,12 @@ object Cast extends QueryErrorsBase {
         f.fields.length == t.fields.length &&
           f.fields.zip(t.fields).forall { case (fromField, toField) =>
             resolver(fromField.name, toField.name) &&
-              canCast(fromField.dataType, toField.dataType) &&
+              canCastForObjectEquality(fromField.dataType, toField.dataType) &&
               resolvableNullability(
                 fromField.nullable || forceNullable(fromField.dataType, toField.dataType),
                 toField.nullable)
           }
-      case _ => false
+      case _ => canCast(from, to)
     }
 
   /**
@@ -577,6 +577,9 @@ object Cast extends QueryErrorsBase {
           case (fromField, toField) =>
             needsTimeZone(fromField.dataType, toField.dataType)
         }
+    case (from: SqlObjectType, to: SqlObjectType) =>
+      from.fields.length == to.fields.length &&
+        from.fields.zip(to.fields).exists { case (f, t) => needsTimeZone(f.dataType, t.dataType) }
     // A struct casts to a FILE field by field, as to a struct of the public FILE fields.
     case (s: StructType, _: FileType) => needsTimeZone(s, StructType(FileType.PUBLIC_FIELDS))
     // `castToString` recurses into ARRAY/MAP/STRUCT and formats each LTZ or VARIANT leaf with

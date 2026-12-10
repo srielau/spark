@@ -518,6 +518,7 @@ object PullupCorrelatedPredicates extends Rule[LogicalPlan] with PredicateHelper
         }
       case a @ Aggregate(grouping, expressions, child, _) =>
         val referencesToAdd = missingReferences(a)
+        DecorrelateInnerQuery.rejectObjectCorrelationKeys(referencesToAdd)
         if (referencesToAdd.nonEmpty) {
           Aggregate(grouping ++ referencesToAdd, expressions ++ referencesToAdd, child)
         } else {
