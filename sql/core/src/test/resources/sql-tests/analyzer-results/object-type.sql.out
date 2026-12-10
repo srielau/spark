@@ -636,6 +636,62 @@ Project [object(a, cast(null as int)).a AS object(a, CAST(NULL AS INT)).a#x]
 
 
 -- !query
+SELECT c.o.a, c.t FROM (SELECT array(named_struct('o', object('a', 1, 'b', 'x'), 't', 10)) AS arr)
+  LATERAL VIEW explode(arr) g AS c
+-- !query analysis
+Project [c#x.o.a AS a#x, c#x.t AS t#x]
++- Generate explode(arr#x), false, g, [c#x]
+   +- SubqueryAlias __auto_generated_subquery_name
+      +- Project [array(named_struct(o, object(a, 1, b, x), t, 10)) AS arr#x]
+         +- OneRowRelation
+
+
+-- !query
+SELECT e.a FROM (SELECT array(object('a', 1), object('a', 2)) AS objs)
+  LATERAL VIEW explode(objs) g AS e
+-- !query analysis
+Project [e#x.a AS a#x]
++- Generate explode(objs#x), false, g, [e#x]
+   +- SubqueryAlias __auto_generated_subquery_name
+      +- Project [array(object(a, 1), object(a, 2)) AS objs#x]
+         +- OneRowRelation
+
+
+-- !query
+SELECT transform(arr, x -> x.o.a), transform(arr, x -> x.o)
+  FROM (SELECT array(named_struct('o', object('a', 1, 'b', 'x'))) AS arr)
+-- !query analysis
+Project [transform(arr#x, lambdafunction(lambda x#x.o.a, lambda x#x, false)) AS transform(arr, lambdafunction(namedlambdavariable().o.a, namedlambdavariable()))#x, transform(arr#x, lambdafunction(lambda x#x.o, lambda x#x, false)) AS transform(arr, lambdafunction(namedlambdavariable().o, namedlambdavariable()))#x]
++- SubqueryAlias __auto_generated_subquery_name
+   +- Project [array(named_struct(o, object(a, 1, b, x))) AS arr#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT array(object('a', 1)).a
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "inputSql" : "\"a\"",
+    "inputType" : "\"STRING\"",
+    "paramIndex" : "second",
+    "requiredType" : "\"INTEGRAL\"",
+    "sqlExpr" : "\"array(object(a, 1))[a]\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 30,
+    "fragment" : "array(object('a', 1)).a"
+  } ]
+}
+
+
+-- !query
 SELECT object('a', 1).missing
 -- !query analysis
 org.apache.spark.sql.AnalysisException

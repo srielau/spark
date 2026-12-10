@@ -89,6 +89,17 @@ SELECT o.a, t.o.n.x FROM (SELECT object('a', v, 'n', object('x', v + 1)) AS o
 SELECT CAST(NULL AS OBJECT<a INT>).a;
 SELECT object('a', CAST(NULL AS INT)).a;
 
+-- Field access through generators and lambdas keeps the OBJECT whole.
+SELECT c.o.a, c.t FROM (SELECT array(named_struct('o', object('a', 1, 'b', 'x'), 't', 10)) AS arr)
+  LATERAL VIEW explode(arr) g AS c;
+SELECT e.a FROM (SELECT array(object('a', 1), object('a', 2)) AS objs)
+  LATERAL VIEW explode(objs) g AS e;
+SELECT transform(arr, x -> x.o.a), transform(arr, x -> x.o)
+  FROM (SELECT array(named_struct('o', object('a', 1, 'b', 'x'))) AS arr);
+
+-- ASSERT ERROR: collection-wide field access is not supported on ARRAY<OBJECT>.
+SELECT array(object('a', 1)).a;
+
 -- ASSERT ERROR: missing fields and non-string extraction keys are rejected.
 SELECT object('a', 1).missing;
 SELECT object('a', 1)[0];

@@ -375,18 +375,20 @@ object GeneratorNestedColumnAliasing {
       val pushedThrough = NestedColumnAliasing.rewritePlanWithAliases(
         plan, attrToExtractValuesNotOnGenerator)
 
-      // A FILE is not pruned, so a field extractor cannot be pushed into a FILE that the
-      // generator produces, such as an element of an `ARRAY<FILE>`. Only a generator whose
-      // output holds a FILE can produce one, so the project list is walked only then.
-      val accessesGeneratorFileField =
-        g.qualifiedGeneratorOutput.exists(_.dataType.existsRecursively(_.isInstanceOf[FileType])) &&
+      // A FILE or OBJECT is not pruned, so a field extractor cannot be pushed into one that the
+      // generator produces, such as an element of an `ARRAY<FILE>`: the rebuilt collection-wide
+      // extraction would not be a struct field access. Only a generator whose output holds one
+      // can produce it, so the project list is walked only then.
+      def isOpaque(dt: DataType): Boolean =
+        dt.isInstanceOf[FileType] || dt.isInstanceOf[SqlObjectType]
+      val accessesGeneratorOpaqueField =
+        g.qualifiedGeneratorOutput.exists(_.dataType.existsRecursively(isOpaque)) &&
           projectList.exists(_.exists {
             case gsf: GetStructField =>
-              gsf.child.dataType.isInstanceOf[FileType] &&
-                gsf.references.subsetOf(generatorOutputSet)
+              isOpaque(gsf.child.dataType) && gsf.references.subsetOf(generatorOutputSet)
             case _ => false
           })
-      if (accessesGeneratorFileField) {
+      if (accessesGeneratorOpaqueField) {
         return Some(pushedThrough)
       }
 

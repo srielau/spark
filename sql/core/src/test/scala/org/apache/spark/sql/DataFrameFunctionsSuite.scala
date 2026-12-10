@@ -488,31 +488,80 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
   }
 
   test("SPARK-62158: typed map keeps the whole OBJECT when its fields are accessed") {
-    val objType = SqlObjectType(Array(
-      StructField("A", LongType, nullable = false),
-      StructField("b", StringType, nullable = true)))
-    val z = new StructType().add("A", IntegerType).add("b", StringType).add("q", IntegerType)
-    Seq(
-      new StructType().add("o", objType).add("z", z),
-      new StructType().add("z", z).add("o", objType)).foreach { s =>
-      val schema = new StructType().add("s", s)
-      val sRow = if (s.fieldNames.head == "o") {
-        Row(Row(1L, "x"), Row(7, "y", 9))
-      } else {
-        Row(Row(7, "y", 9), Row(1L, "x"))
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.CASE_SENSITIVE.key -> "false",
+        SQLConf.SERIALIZER_NESTED_SCHEMA_PRUNING_ENABLED.key -> "true") {
+      val objType = SqlObjectType(Array(
+        StructField("A", LongType, nullable = false),
+        StructField("b", StringType, nullable = true)))
+      val z = new StructType().add("A", IntegerType).add("b", StringType).add("q", IntegerType)
+      Seq(
+        new StructType().add("o", objType).add("z", z),
+        new StructType().add("z", z).add("o", objType)).foreach { s =>
+        val schema = new StructType().add("s", s)
+        val sRow = if (s.fieldNames.head == "o") {
+          Row(Row(1L, "x"), Row(7, "y", 9))
+        } else {
+          Row(Row(7, "y", 9), Row(1L, "x"))
+        }
+        val df = spark.createDataFrame(java.util.Arrays.asList(Row(sRow)), schema)
+        val mapped = df.map((r: Row) => r)(df.encoder)
+        // The STRUCT sibling is pruned while the OBJECT stays whole, so field ordinals still match.
+        val pruned = mapped.select(col("s.o.b"), col("s.o.A"), col("s.z.q"))
+        val serializer = pruned.queryExecution.optimizedPlan.collectFirst {
+          case p: org.apache.spark.sql.catalyst.plans.logical.SerializeFromObject => p
+        }.get
+        val prunedType = serializer.output.head.dataType.asInstanceOf[StructType]
+        assert(prunedType("o").dataType == objType)
+        assert(prunedType("z").dataType == new StructType().add("q", IntegerType))
+        checkAnswer(pruned, Row("x", 1L, 9) :: Nil)
+        checkAnswer(mapped.select(col("s.o.b")), Row("x") :: Nil)
       }
-      val df = spark.createDataFrame(java.util.Arrays.asList(Row(sRow)), schema)
+    }
+  }
+
+  test("SPARK-62158: OBJECT fields read through generators and lambdas stay whole") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.CASE_SENSITIVE.key -> "false",
+        SQLConf.ANSI_ENABLED.key -> "true") {
+      val objType = SqlObjectType(Array(
+        StructField("a", IntegerType, nullable = false),
+        StructField("b", StringType, nullable = true)))
+      val elemType = new StructType().add("o", objType).add("t", IntegerType)
+      val schema = new StructType().add("arr", ArrayType(elemType))
+        .add("objs", ArrayType(objType))
+      val df = spark.createDataFrame(java.util.Arrays.asList(Row(
+        Seq(Row(Row(1, "x"), 10), Row(Row(2, "y"), 20)), Seq(Row(3, "z")))), schema)
+      // The typed map adds a serializer, so serializer pruning also sees the lambda accesses.
       val mapped = df.map((r: Row) => r)(df.encoder)
-      // The STRUCT sibling is pruned while the OBJECT stays whole, so field ordinals still match.
-      val pruned = mapped.select(col("s.o.b"), col("s.o.A"), col("s.z.q"))
-      val serializer = pruned.queryExecution.optimizedPlan.collectFirst {
-        case p: org.apache.spark.sql.catalyst.plans.logical.SerializeFromObject => p
-      }.get
-      val prunedType = serializer.output.head.dataType.asInstanceOf[StructType]
-      assert(prunedType("o").dataType == objType)
-      assert(prunedType("z").dataType == new StructType().add("q", IntegerType))
-      checkAnswer(pruned, Row("x", 1L, 9) :: Nil)
-      checkAnswer(mapped.select(col("s.o.b")), Row("x") :: Nil)
+      for {
+        schemaPruning <- Seq("true", "false")
+        exprPruning <- Seq("true", "false")
+        serializerPruning <- Seq("true", "false")
+        d <- Seq(df, mapped)
+      } withSQLConf(
+          SQLConf.NESTED_SCHEMA_PRUNING_ENABLED.key -> schemaPruning,
+          SQLConf.NESTED_PRUNING_ON_EXPRESSIONS.key -> exprPruning,
+          SQLConf.SERIALIZER_NESTED_SCHEMA_PRUNING_ENABLED.key -> serializerPruning) {
+        val exploded = d.select(explode(col("arr")).as("c"))
+        checkAnswer(exploded.select(col("c.o.a")), Row(1) :: Row(2) :: Nil)
+        checkAnswer(exploded.select(col("c.o.b"), col("c.t")), Row("x", 10) :: Row("y", 20) :: Nil)
+        checkAnswer(exploded.select(col("c.o.a"), col("c.o")),
+          Row(1, Row(1, "x")) :: Row(2, Row(2, "y")) :: Nil)
+        checkAnswer(d.select(explode(col("objs")).as("e")).select(col("e.a"), col("e.b")),
+          Row(3, "z"))
+        checkAnswer(d.selectExpr("transform(arr, x -> x.o.a)"), Row(Seq(1, 2)))
+        checkAnswer(d.selectExpr("transform(arr, x -> x.o.a)", "transform(arr, x -> x.o)"),
+          Row(Seq(1, 2), Seq(Row(1, "x"), Row(2, "y"))))
+        checkAnswer(d.selectExpr("transform(arr, x -> x.o.b)", "arr[0].o.a"),
+          Row(Seq("x", "y"), 1))
+        checkAnswer(d.selectExpr("filter(arr, x -> x.o.a > 1)", "exists(arr, x -> x.o.b = 'x')"),
+          Row(Seq(Row(Row(2, "y"), 20)), true))
+      }
+      // Collection-wide extraction is not supported on ARRAY<OBJECT>: the name is an array index.
+      val e = intercept[AnalysisException](df.selectExpr("objs.a"))
+      assert(e.getCondition == "DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", e.getMessage)
+      assert(e.messageParameters("sqlExpr") == "\"objs[a]\"", e.getMessage)
     }
   }
 

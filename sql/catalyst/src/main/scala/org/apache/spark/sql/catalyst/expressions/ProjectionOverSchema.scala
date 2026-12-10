@@ -188,8 +188,9 @@ case class ProjectionOverSchema(schema: StructType, output: AttributeSet) {
       case GetStructFieldObject(child, field: StructField) =>
         project(child).map { projection =>
           projection.dataType match {
-            case projectedSchema: StructType =>
-              GetStructField(projection, projectedSchema.fieldIndex(field.name))
+            // An OBJECT is not pruned (see SchemaPruning), so this keeps its ordinal.
+            case StructLike(fields) =>
+              GetStructField(projection, StructType(fields).fieldIndex(field.name))
             case _: FileType =>
               GetStructField(projection, FileType.asStruct.fieldIndex(field.name))
             case dataType =>
