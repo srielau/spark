@@ -117,3 +117,13 @@ SELECT object('a', 1).A;
 -- ASSERT: STRUCT field access is unchanged.
 SET spark.sql.caseSensitive=false;
 SELECT named_struct('a', 1, 'b', 'x').B;
+
+-- ASSERT: EXPLAIN displays OBJECT attributes in compact object<...> form, not struct<...>
+-- or a JVM class name.
+SET spark.sql.objectType.enabled=true;
+SET spark.sql.caseSensitive=false;
+EXPLAIN SELECT object('firstname', 'a', 'lastname', 'b');
+EXPLAIN SELECT typeof(CAST(NULL AS OBJECT<firstname STRING, lastname STRING>));
+EXPLAIN SELECT object();
+EXPLAIN SELECT object('n', object('x', 2));
+EXPLAIN EXTENDED SELECT object('n', object('x', 2));

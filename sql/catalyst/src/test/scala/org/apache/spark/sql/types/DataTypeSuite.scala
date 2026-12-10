@@ -83,6 +83,27 @@ class DataTypeSuite extends SparkFunSuite with SQLHelper {
     assert(emptyObject.simpleString === "object<>")
     assert(emptyObject.catalogString === "object<>")
     assert(emptyObject.sql === "OBJECT<>")
+
+    // SPARK-62159: the specification example for compact OBJECT display.
+    val specObject = SqlObjectType(Array(
+      StructField("firstname", StringType),
+      StructField("lastname", StringType)))
+    assert(specObject.simpleString === "object<firstname:string,lastname:string>")
+    assert(specObject.catalogString === "object<firstname:string,lastname:string>")
+
+    // SPARK-62159: nested OBJECT types render recursively and consistently.
+    val nestedObject = SqlObjectType(Array(
+      StructField("a", SqlObjectType(Array(StructField("b", StringType))))))
+    assert(nestedObject.simpleString === "object<a:object<b:string>>")
+    assert(nestedObject.catalogString === "object<a:object<b:string>>")
+    assert(nestedObject.sql === "OBJECT<a: OBJECT<b: STRING>>")
+
+    // SPARK-62159: STRUCT and JVM ObjectType display stay unchanged.
+    val struct = StructType(Array(
+      StructField("a", IntegerType, nullable = false),
+      StructField("b", ArrayType(StringType))))
+    assert(struct.simpleString === "struct<a:int,b:array<string>>")
+    assert(ObjectType(classOf[String]).simpleString === "java.lang.String")
   }
 
   test("SPARK-62155: DataType.fromDDL creates OBJECT only when enabled; fromJson is ungated") {

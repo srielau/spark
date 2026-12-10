@@ -888,3 +888,82 @@ SELECT named_struct('a', 1, 'b', 'x').B
 struct<named_struct(a, 1, b, x).B:string>
 -- !query output
 x
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
+EXPLAIN SELECT object('firstname', 'a', 'lastname', 'b')
+-- !query schema
+struct<plan:string>
+-- !query output
+== Physical Plan ==
+*Project [[a,b] AS object(firstname, a, lastname, b)#x]
++- *Scan OneRowRelation[]
+
+
+-- !query
+EXPLAIN SELECT typeof(CAST(NULL AS OBJECT<firstname STRING, lastname STRING>))
+-- !query schema
+struct<plan:string>
+-- !query output
+== Physical Plan ==
+*Project [object<firstname:string,lastname:string> AS typeof(CAST(NULL AS OBJECT<firstname: STRING, lastname: STRING>))#x]
++- *Scan OneRowRelation[]
+
+
+-- !query
+EXPLAIN SELECT object()
+-- !query schema
+struct<plan:string>
+-- !query output
+== Physical Plan ==
+*Project [[empty row] AS object()#x]
++- *Scan OneRowRelation[]
+
+
+-- !query
+EXPLAIN SELECT object('n', object('x', 2))
+-- !query schema
+struct<plan:string>
+-- !query output
+== Physical Plan ==
+*Project [[[2]] AS object(n, object(x, 2))#x]
++- *Scan OneRowRelation[]
+
+
+-- !query
+EXPLAIN EXTENDED SELECT object('n', object('x', 2))
+-- !query schema
+struct<plan:string>
+-- !query output
+== Parsed Logical Plan ==
+'Project [unresolvedalias('object(n, 'object(x, 2)))]
++- OneRowRelation
+
+== Analyzed Logical Plan ==
+object(n, object(x, 2)): object<n:object<x:int>>
+Project [object(n, object(x, 2)) AS object(n, object(x, 2))#x]
++- OneRowRelation
+
+== Optimized Logical Plan ==
+Project [[[2]] AS object(n, object(x, 2))#x]
++- OneRowRelation
+
+== Physical Plan ==
+*Project [[[2]] AS object(n, object(x, 2))#x]
++- *Scan OneRowRelation[]

@@ -786,3 +786,45 @@ SELECT named_struct('a', 1, 'b', 'x').B
 -- !query analysis
 Project [named_struct(a, 1, b, x).B AS named_struct(a, 1, b, x).B#x]
 +- OneRowRelation
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(true))
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query analysis
+SetCommand (spark.sql.caseSensitive,Some(false))
+
+
+-- !query
+EXPLAIN SELECT object('firstname', 'a', 'lastname', 'b')
+-- !query analysis
+ExplainCommand 'Project [unresolvedalias('object(firstname, a, lastname, b))], SimpleMode
+
+
+-- !query
+EXPLAIN SELECT typeof(CAST(NULL AS OBJECT<firstname STRING, lastname STRING>))
+-- !query analysis
+ExplainCommand 'Project [unresolvedalias('typeof(cast(null as object<firstname:string,lastname:string>)))], SimpleMode
+
+
+-- !query
+EXPLAIN SELECT object()
+-- !query analysis
+ExplainCommand 'Project [unresolvedalias('object())], SimpleMode
+
+
+-- !query
+EXPLAIN SELECT object('n', object('x', 2))
+-- !query analysis
+ExplainCommand 'Project [unresolvedalias('object(n, 'object(x, 2)))], SimpleMode
+
+
+-- !query
+EXPLAIN EXTENDED SELECT object('n', object('x', 2))
+-- !query analysis
+ExplainCommand 'Project [unresolvedalias('object(n, 'object(x, 2)))], ExtendedMode
