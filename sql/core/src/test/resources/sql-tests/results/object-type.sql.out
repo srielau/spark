@@ -755,6 +755,37 @@ struct<transform(arr, lambdafunction(namedlambdavariable().o.a, namedlambdavaria
 
 
 -- !query
+SELECT * EXCEPT (o.a) FROM (SELECT object('a', 1, 'b', 2) AS o)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "EXCEPT_NESTED_COLUMN_INVALID_TYPE",
+  "sqlState" : "428H2",
+  "messageParameters" : {
+    "columnName" : "__auto_generated_subquery_name.o",
+    "dataType" : "SqlObjectType(StructField(a,IntegerType,false),StructField(b,IntegerType,false))"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 21,
+    "fragment" : "* EXCEPT (o.a)"
+  } ]
+}
+
+
+-- !query
+SELECT * EXCEPT (o) FROM (SELECT 1 AS id, object('a', 1, 'b', 2) AS o)
+-- !query schema
+struct<id:int>
+-- !query output
+1
+
+
+-- !query
 SELECT array(object('a', 1)).a
 -- !query schema
 struct<>

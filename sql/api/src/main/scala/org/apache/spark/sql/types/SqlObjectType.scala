@@ -60,6 +60,10 @@ case class SqlObjectType(fields: Array[StructField]) extends DataType {
   private lazy val _hashCode: Int = java.util.Arrays.hashCode(fields.asInstanceOf[Array[AnyRef]])
   override def hashCode(): Int = _hashCode
 
+  override def toString(): String = {
+    s"${getClass.getSimpleName}${fields.map(_.toString).mkString("(", ",", ")")}"
+  }
+
   override def typeName: String = "object"
 
   override private[sql] def jsonValue =

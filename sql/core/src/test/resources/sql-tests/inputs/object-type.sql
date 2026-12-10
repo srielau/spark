@@ -97,6 +97,10 @@ SELECT e.a FROM (SELECT array(object('a', 1), object('a', 2)) AS objs)
 SELECT transform(arr, x -> x.o.a), transform(arr, x -> x.o)
   FROM (SELECT array(named_struct('o', object('a', 1, 'b', 'x'))) AS arr);
 
+-- ASSERT ERROR: a nested field of an OBJECT cannot be excluded, but the whole column can.
+SELECT * EXCEPT (o.a) FROM (SELECT object('a', 1, 'b', 2) AS o);
+SELECT * EXCEPT (o) FROM (SELECT 1 AS id, object('a', 1, 'b', 2) AS o);
+
 -- ASSERT ERROR: collection-wide field access is not supported on ARRAY<OBJECT>.
 SELECT array(object('a', 1)).a;
 
