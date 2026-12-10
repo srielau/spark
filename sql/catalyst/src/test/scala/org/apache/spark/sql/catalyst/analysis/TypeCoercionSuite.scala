@@ -21,6 +21,7 @@ import java.sql.Timestamp
 import java.time.{Duration, LocalDateTime, LocalTime, Period}
 
 import org.apache.spark.internal.config.Tests.IS_TESTING
+import org.apache.spark.sql.Row
 import org.apache.spark.sql.catalyst.analysis.TypeCoercion._
 import org.apache.spark.sql.catalyst.dsl.expressions._
 import org.apache.spark.sql.catalyst.dsl.plans._
@@ -1311,6 +1312,62 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
     ruleTest(TypeCoercion.ImplicitTypeCasts,
       NumericTypeBinaryOperator(Literal.create(null, NullType), Literal.create(null, NullType)),
       NumericTypeBinaryOperator(Literal.create(null, DoubleType), Literal.create(null, DoubleType)))
+  }
+
+  test("SPARK-62160: OBJECT equality coerces matching attributes field-wise") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    val objectInt = objectType(StructField("a", IntegerType, nullable = false))
+    val objectLong = objectType(StructField("a", LongType, nullable = false))
+    val objectNullableInt = objectType(StructField("a", IntegerType, nullable = true))
+    val objectTwo = objectType(
+      StructField("a", IntegerType, nullable = false),
+      StructField("b", StringType, nullable = true))
+    val objectCased = objectType(StructField("A", IntegerType, nullable = false))
+    val objectRenamed = objectType(
+      StructField("a", IntegerType, nullable = false),
+      StructField("c", StringType, nullable = true))
+    val objectReordered = objectType(
+      StructField("b", StringType, nullable = true),
+      StructField("a", IntegerType, nullable = false))
+    val structInt = new StructType().add("a", IntegerType, nullable = false)
+    def lit(dt: SqlObjectType, value: Row): Literal = Literal.create(value, dt)
+
+    // Matching attribute names unify corresponding attribute types like STRUCT fields do.
+    ruleTest(implicitTypeCastsRule,
+      EqualTo(lit(objectInt, Row(1)), lit(objectLong, Row(1L))),
+      EqualTo(Cast(lit(objectInt, Row(1)), objectLong), lit(objectLong, Row(1L))))
+    ruleTest(implicitTypeCastsRule,
+      EqualNullSafe(lit(objectInt, Row(1)), lit(objectLong, Row(1L))),
+      EqualNullSafe(Cast(lit(objectInt, Row(1)), objectLong), lit(objectLong, Row(1L))))
+
+    // Attribute names match under the case-insensitive resolver.
+    ruleTest(implicitTypeCastsRule,
+      EqualTo(lit(objectInt, Row(1)), lit(objectCased, Row(1))),
+      EqualTo(lit(objectInt, Row(1)), Cast(lit(objectCased, Row(1)), objectInt)))
+
+    // Nullability-only differences unify on the nullable OBJECT.
+    ruleTest(implicitTypeCastsRule,
+      EqualTo(lit(objectInt, Row(1)), Literal.create(null, objectNullableInt)),
+      EqualTo(Cast(lit(objectInt, Row(1)), objectNullableInt),
+        Literal.create(null, objectNullableInt)))
+
+    // A name or attribute-order mismatch is left unchanged for the type check to reject.
+    ruleTest(implicitTypeCastsRule,
+      EqualTo(lit(objectTwo, Row(1, "x")), lit(objectRenamed, Row(1, "x"))),
+      EqualTo(lit(objectTwo, Row(1, "x")), lit(objectRenamed, Row(1, "x"))))
+    ruleTest(implicitTypeCastsRule,
+      EqualTo(lit(objectTwo, Row(1, "x")), lit(objectReordered, Row("x", 1))),
+      EqualTo(lit(objectTwo, Row(1, "x")), lit(objectReordered, Row("x", 1))))
+
+    // Ordering comparisons are not part of the OBJECT equality path.
+    ruleTest(implicitTypeCastsRule,
+      GreaterThan(lit(objectInt, Row(1)), lit(objectLong, Row(1L))),
+      GreaterThan(lit(objectInt, Row(1)), lit(objectLong, Row(1L))))
+
+    // OBJECT and STRUCT remain incompatible types.
+    ruleTest(implicitTypeCastsRule,
+      EqualTo(lit(objectInt, Row(1)), Literal.create(Row(1), structInt)),
+      EqualTo(lit(objectInt, Row(1)), Literal.create(Row(1), structInt)))
   }
 
   test("coalesce casts") {

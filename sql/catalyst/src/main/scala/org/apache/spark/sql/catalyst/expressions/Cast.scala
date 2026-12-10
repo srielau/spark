@@ -310,6 +310,35 @@ object Cast extends QueryErrorsBase {
   val BY_TABLE_INSERTION = TreeNodeTag[Unit]("by_table_insertion")
 
   /**
+   * A tag to identify an internal OBJECT equality coercion (SPARK-62160): a cast the analyzer
+   * adds between OBJECTs with matching attribute names, in order, for `=`, `<=>`, and their
+   * negations only. Unlike [[BY_TABLE_INSERTION]] it validates through
+   * `canCastForObjectEquality`, so user-facing CAST between OBJECT types stays rejected.
+   */
+  val OBJECT_EQUALITY = TreeNodeTag[Unit]("object_equality")
+
+  /**
+   * Validation for the internal OBJECT equality coercion (SPARK-62160). Accepts only a cast
+   * between OBJECTs whose attribute names match under the session resolver, in order, with
+   * castable corresponding attribute types. User-facing CAST between OBJECT types remains
+   * unsupported (SPARK-62168), so this is not part of `canCast`.
+   */
+  private def canCastForObjectEquality(from: DataType, to: DataType): Boolean =
+    (from, to) match {
+      case (f: SqlObjectType, t: SqlObjectType) =>
+        val resolver = SQLConf.get.resolver
+        f.fields.length == t.fields.length &&
+          f.fields.zip(t.fields).forall { case (fromField, toField) =>
+            resolver(fromField.name, toField.name) &&
+              canCast(fromField.dataType, toField.dataType) &&
+              resolvableNullability(
+                fromField.nullable || forceNullable(fromField.dataType, toField.dataType),
+                toField.nullable)
+          }
+      case _ => false
+    }
+
+  /**
    * Whether a cast that stores a value of type `from` in a table column of type `to` is valid.
    * Such a cast also turns a FILE of any mode into the FILE EXTERNAL of the column, which an
    * explicit cast does not: the value does not change, and the file becomes external to the
@@ -1061,6 +1090,8 @@ case class Cast(
     }
     val canCast = if (containsTag(Cast.BY_TABLE_INSERTION)) {
       Cast.canCastForTableInsertion(child.dataType, dataType, canCastFn)
+    } else if (containsTag(Cast.OBJECT_EQUALITY)) {
+      Cast.canCastForObjectEquality(child.dataType, dataType)
     } else {
       canCastFn(child.dataType, dataType)
     }
@@ -1872,6 +1903,12 @@ case class Cast(
           castArray(from.asInstanceOf[ArrayType].elementType, array.elementType)
         case map: MapType => castMap(from.asInstanceOf[MapType], map)
         case struct: StructType => castStruct(from.asInstanceOf[StructType], struct)
+        // OBJECT values are struct-shaped rows; the equality coercion (SPARK-62160) is the only
+        // source of these casts, so the attributes already match by name and order.
+        case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
+          castStruct(
+            StructType(from.asInstanceOf[SqlObjectType].fields),
+            StructType(o.fields))
         case udt: UserDefinedType[_] if udt.acceptsType(from) =>
           identity[Any]
         case ft: FileType if ft.acceptsType(from) =>
@@ -2004,6 +2041,13 @@ case class Cast(
       castArrayCode(from.asInstanceOf[ArrayType].elementType, array.elementType, ctx)
     case map: MapType => castMapCode(from.asInstanceOf[MapType], map, ctx)
     case struct: StructType => castStructCode(from.asInstanceOf[StructType], struct, ctx)
+    // OBJECT values are struct-shaped rows; the equality coercion (SPARK-62160) is the only
+    // source of these casts, so the attributes already match by name and order.
+    case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
+      castStructCode(
+        StructType(from.asInstanceOf[SqlObjectType].fields),
+        StructType(o.fields),
+        ctx)
     case udt: UserDefinedType[_] if udt.acceptsType(from) =>
       (c, evPrim, evNull) => code"$evPrim = $c;"
     case ft: FileType if ft.acceptsType(from) =>
