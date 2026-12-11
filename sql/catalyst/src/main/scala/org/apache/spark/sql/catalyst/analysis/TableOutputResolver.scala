@@ -281,7 +281,9 @@ object TableOutputResolver extends SQLConfHelper with Logging {
 
     if (canWriteValue) {
       val nullCheckedValue = checkNullability(value, attr, conf, colPath)
-      val casted = cast(nullCheckedValue, attrTypeWithoutCharVarchar, conf, colPath.quoted)
+      val casted = cast(
+        nullCheckedValue, attrTypeWithoutCharVarchar, conf, colPath.quoted,
+        objectAssignment = false)
       val exprWithStrLenCheck = if (!attrTypeHasCharVarchar ||
           !CharVarcharUtils.shouldApplyWriteSideLengthCheck(conf)) {
         casted
@@ -898,7 +900,9 @@ object TableOutputResolver extends SQLConfHelper with Logging {
           queryExpr
         } else {
           val udtUnwrapped = unwrapUDT(queryExpr)
-          val casted = cast(udtUnwrapped, attrTypeWithoutCharVarchar, conf, colPath.quoted)
+          val casted = cast(
+            udtUnwrapped, attrTypeWithoutCharVarchar, conf, colPath.quoted,
+            objectAssignment = true)
           if (!attrTypeHasCharVarchar ||
               !CharVarcharUtils.shouldApplyWriteSideLengthCheck(conf)) {
             casted
@@ -950,23 +954,27 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       expr: Expression,
       expectedType: DataType,
       conf: SQLConf,
-      colName: String): Expression = {
+      colName: String,
+      objectAssignment: Boolean): Expression = {
 
     conf.storeAssignmentPolicy match {
       case StoreAssignmentPolicy.ANSI =>
         val cast = Cast(expr, expectedType, Option(conf.sessionLocalTimeZone), ansiEnabled = true)
         cast.setTagValue(Cast.BY_TABLE_INSERTION, ())
+        if (objectAssignment) cast.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
         checkCastOverflowInTableInsert(cast, colName)
 
       case StoreAssignmentPolicy.LEGACY =>
         val cast =
           Cast(expr, expectedType, Option(conf.sessionLocalTimeZone), ansiEnabled = false)
         cast.setTagValue(Cast.BY_TABLE_INSERTION, ())
+        if (objectAssignment) cast.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
         cast
 
       case _ =>
         val cast = Cast(expr, expectedType, Option(conf.sessionLocalTimeZone))
         cast.setTagValue(Cast.BY_TABLE_INSERTION, ())
+        if (objectAssignment) cast.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
         cast
     }
   }

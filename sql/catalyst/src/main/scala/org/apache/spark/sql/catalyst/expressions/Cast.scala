@@ -345,6 +345,9 @@ object Cast extends QueryErrorsBase {
       from: DataType,
       to: DataType,
       canCast: (DataType, DataType) => Boolean): Boolean = (from, to) match {
+    case _ if !from.existsRecursively(_.isInstanceOf[SqlObjectType]) &&
+        !to.existsRecursively(_.isInstanceOf[SqlObjectType]) =>
+      canCast(from, to)
     case (f: SqlObjectType, t: SqlObjectType) =>
       val resolver = SQLConf.get.resolver
       f.fields.length == t.fields.length &&
@@ -372,8 +375,7 @@ object Cast extends QueryErrorsBase {
               fromField.nullable || forceNullable(fromField.dataType, toField.dataType),
               toField.nullable)
         }
-    case (_: SqlObjectType, _) | (_, _: SqlObjectType) => false
-    case _ => canCast(from, to)
+    case _ => false
   }
 
   /**
@@ -386,8 +388,7 @@ object Cast extends QueryErrorsBase {
       from: DataType,
       to: DataType,
       canCast: (DataType, DataType) => Boolean): Boolean = {
-    canCastForObjectAssignment(from, to, canCast) ||
-      (to.existsRecursively(_.isInstanceOf[FileType]) &&
+    canCast(from, to) || (to.existsRecursively(_.isInstanceOf[FileType]) &&
       canCast(from, to.transformRecursively { case _: FileType => FileType() }))
   }
 
@@ -1137,10 +1138,16 @@ case class Cast(
         errorClass = "_LEGACY_ERROR_TEMP_3232",
         messageParameters = Map("other" -> other.toString))
     }
-    val canCast = if (containsTag(Cast.BY_TABLE_INSERTION)) {
+    val canCast = if (containsTag(Cast.OBJECT_ASSIGNMENT)) {
+      val assignmentCastFn = if (containsTag(Cast.BY_TABLE_INSERTION)) {
+        (from: DataType, to: DataType) =>
+          Cast.canCastForTableInsertion(from, to, canCastFn)
+      } else {
+        canCastFn
+      }
+      Cast.canCastForObjectAssignment(child.dataType, dataType, assignmentCastFn)
+    } else if (containsTag(Cast.BY_TABLE_INSERTION)) {
       Cast.canCastForTableInsertion(child.dataType, dataType, canCastFn)
-    } else if (containsTag(Cast.OBJECT_ASSIGNMENT)) {
-      Cast.canCastForObjectAssignment(child.dataType, dataType, canCastFn)
     } else if (containsTag(Cast.OBJECT_EQUALITY)) {
       Cast.canCastForObjectEquality(child.dataType, dataType)
     } else {
