@@ -1414,45 +1414,118 @@ Project [array_sort(array(object(a, 2), object(a, 1)), lambdafunction(if ((isnul
 
 
 -- !query
-SELECT min(o) FROM object_rows
+SELECT min(o), max(o) FROM object_rows
+-- !query analysis
+Aggregate [min(o#x) AS min(o)#x, max(o#x) AS max(o)#x]
++- SubqueryAlias object_rows
+   +- View (`object_rows`, [id#xL, o#x])
+      +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+         +- Project [id#xL, if ((id#xL = cast(4 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(1 as bigint)) THEN 2 WHEN (id#xL = cast(5 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, CASE WHEN (id#xL = cast(1 as bigint)) THEN x WHEN (id#xL = cast(2 as bigint)) THEN y WHEN (id#xL = cast(5 as bigint)) THEN z END) AS o#x]
+            +- Range (1, 6, step=1)
+
+
+-- !query
+SELECT id % 2 AS p, min(o), max(o) FROM object_rows GROUP BY 1 ORDER BY 1
+-- !query analysis
+Sort [p#xL ASC NULLS FIRST], true
++- Aggregate [(id#xL % cast(2 as bigint))], [(id#xL % cast(2 as bigint)) AS p#xL, min(o#x) AS min(o)#x, max(o#x) AS max(o)#x]
+   +- SubqueryAlias object_rows
+      +- View (`object_rows`, [id#xL, o#x])
+         +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+            +- Project [id#xL, if ((id#xL = cast(4 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(1 as bigint)) THEN 2 WHEN (id#xL = cast(5 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, CASE WHEN (id#xL = cast(1 as bigint)) THEN x WHEN (id#xL = cast(2 as bigint)) THEN y WHEN (id#xL = cast(5 as bigint)) THEN z END) AS o#x]
+               +- Range (1, 6, step=1)
+
+
+-- !query
+SELECT min(o), max(o) FROM VALUES
+  (object('n', object('x', 2))),
+  (object('n', object('x', 1))) AS t(o)
+-- !query analysis
+Aggregate [min(o#x) AS min(o)#x, max(o#x) AS max(o)#x]
++- SubqueryAlias t
+   +- LocalRelation [o#x]
+
+
+-- !query
+SELECT min(object()), max(object()) FROM range(2)
+-- !query analysis
+Aggregate [min(object()) AS min(object())#x, max(object()) AS max(object())#x]
++- Range (0, 2, step=1)
+
+
+-- !query
+SELECT min(o), max(o) FROM
+  (SELECT CAST(NULL AS OBJECT<a INT>) AS o FROM range(2))
+-- !query analysis
+Aggregate [min(o#x) AS min(o)#x, max(o#x) AS max(o)#x]
++- SubqueryAlias __auto_generated_subquery_name
+   +- Project [cast(null as object<a:int>) AS o#x]
+      +- Range (0, 2, step=1)
+
+
+-- !query
+SELECT min(o).s, min(o).n, max(o).s, max(o).n FROM (
+  SELECT object(
+    's', collate(CASE id WHEN 0 THEN 'b' WHEN 1 THEN 'A' ELSE 'a' END, 'UTF8_LCASE'),
+    'n', CAST(CASE id WHEN 0 THEN 0 WHEN 1 THEN 2 ELSE 1 END AS INT)) AS o
+  FROM range(3))
+-- !query analysis
+Aggregate [min(o#x).s AS min(o).s#x, min(o#x).n AS min(o).n#x, max(o#x).s AS max(o).s#x, max(o#x).n AS max(o).n#x]
++- SubqueryAlias __auto_generated_subquery_name
+   +- Project [object(s, collate(CASE WHEN (id#xL = cast(0 as bigint)) THEN b WHEN (id#xL = cast(1 as bigint)) THEN A ELSE a END, UTF8_LCASE), n, cast(CASE WHEN (id#xL = cast(0 as bigint)) THEN 0 WHEN (id#xL = cast(1 as bigint)) THEN 2 ELSE 1 END as int)) AS o#x]
+      +- Range (0, 3, step=1)
+
+
+-- !query
+SELECT min(o).tag, max(o).tag FROM VALUES
+  (object('z', -0.0D, 'n', double('NaN'), 'tag', 2)),
+  (object('z', 0.0D, 'n', -double('NaN'), 'tag', 1)) AS t(o)
+-- !query analysis
+Aggregate [min(o#x).tag AS min(o).tag#x, max(o#x).tag AS max(o).tag#x]
++- SubqueryAlias t
+   +- LocalRelation [o#x]
+
+
+-- !query
+SELECT min(object('n', object('m', map('k', id)))) FROM range(1)
 -- !query analysis
 org.apache.spark.sql.catalyst.ExtendedAnalysisException
 {
   "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
   "sqlState" : "42K09",
   "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT, b: STRING>\"",
+    "dataType" : "\"OBJECT<n: OBJECT<m: MAP<STRING, BIGINT> NOT NULL> NOT NULL>\"",
     "functionName" : "`min`",
-    "sqlExpr" : "\"min(o)\""
+    "sqlExpr" : "\"min(object(n, object(m, map(k, id))))\""
   },
   "queryContext" : [ {
     "objectType" : "",
     "objectName" : "",
     "startIndex" : 8,
-    "stopIndex" : 13,
-    "fragment" : "min(o)"
+    "stopIndex" : 50,
+    "fragment" : "min(object('n', object('m', map('k', id))))"
   } ]
 }
 
 
 -- !query
-SELECT max(o) FROM object_rows
+SELECT max(object('n', object('m', map('k', id)))) FROM range(1)
 -- !query analysis
 org.apache.spark.sql.catalyst.ExtendedAnalysisException
 {
   "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
   "sqlState" : "42K09",
   "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT, b: STRING>\"",
+    "dataType" : "\"OBJECT<n: OBJECT<m: MAP<STRING, BIGINT> NOT NULL> NOT NULL>\"",
     "functionName" : "`max`",
-    "sqlExpr" : "\"max(o)\""
+    "sqlExpr" : "\"max(object(n, object(m, map(k, id))))\""
   },
   "queryContext" : [ {
     "objectType" : "",
     "objectName" : "",
     "startIndex" : 8,
-    "stopIndex" : 13,
-    "fragment" : "max(o)"
+    "stopIndex" : 50,
+    "fragment" : "max(object('n', object('m', map('k', id))))"
   } ]
 }
 
@@ -1475,6 +1548,116 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
     "startIndex" : 8,
     "stopIndex" : 47,
     "fragment" : "greatest(object('a', 2), object('a', 1))"
+  } ]
+}
+
+
+-- !query
+SELECT least(object('a', 2), object('a', 1))
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "functionName" : "`least`",
+    "sqlExpr" : "\"least(object(a, 2), object(a, 1))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 44,
+    "fragment" : "least(object('a', 2), object('a', 1))"
+  } ]
+}
+
+
+-- !query
+SELECT array_min(array(object('a', 2), object('a', 1)))
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "functionName" : "`array_min`",
+    "sqlExpr" : "\"array_min(array(object(a, 2), object(a, 1)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 55,
+    "fragment" : "array_min(array(object('a', 2), object('a', 1)))"
+  } ]
+}
+
+
+-- !query
+SELECT array_max(array(object('a', 2), object('a', 1)))
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "functionName" : "`array_max`",
+    "sqlExpr" : "\"array_max(array(object(a, 2), object(a, 1)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 55,
+    "fragment" : "array_max(array(object('a', 2), object('a', 1)))"
+  } ]
+}
+
+
+-- !query
+SELECT min_by(id, object('a', id)) FROM range(2)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: BIGINT NOT NULL>\"",
+    "functionName" : "`min_by`",
+    "sqlExpr" : "\"min_by(id, object(a, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 34,
+    "fragment" : "min_by(id, object('a', id))"
+  } ]
+}
+
+
+-- !query
+SELECT max_by(id, object('a', id)) FROM range(2)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: BIGINT NOT NULL>\"",
+    "functionName" : "`max_by`",
+    "sqlExpr" : "\"max_by(id, object(a, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 34,
+    "fragment" : "max_by(id, object('a', id))"
   } ]
 }
 

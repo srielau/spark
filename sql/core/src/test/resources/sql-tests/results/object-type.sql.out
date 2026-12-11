@@ -1603,7 +1603,73 @@ struct<array_sort(array(object(a, 2), object(a, 1)), lambdafunction((IF(((namedl
 
 
 -- !query
-SELECT min(o) FROM object_rows
+SELECT min(o), max(o) FROM object_rows
+-- !query schema
+struct<min(o):object<a:int,b:string>,max(o):object<a:int,b:string>>
+-- !query output
+{"a":null,"b":"z"}	{"a":2,"b":"x"}
+
+
+-- !query
+SELECT id % 2 AS p, min(o), max(o) FROM object_rows GROUP BY 1 ORDER BY 1
+-- !query schema
+struct<p:bigint,min(o):object<a:int,b:string>,max(o):object<a:int,b:string>>
+-- !query output
+0	{"a":1,"b":"y"}	{"a":1,"b":"y"}
+1	{"a":null,"b":"z"}	{"a":2,"b":"x"}
+
+
+-- !query
+SELECT min(o), max(o) FROM VALUES
+  (object('n', object('x', 2))),
+  (object('n', object('x', 1))) AS t(o)
+-- !query schema
+struct<min(o):object<n:object<x:int>>,max(o):object<n:object<x:int>>>
+-- !query output
+{"n":{"x":1}}	{"n":{"x":2}}
+
+
+-- !query
+SELECT min(object()), max(object()) FROM range(2)
+-- !query schema
+struct<min(object()):object<>,max(object()):object<>>
+-- !query output
+{}	{}
+
+
+-- !query
+SELECT min(o), max(o) FROM
+  (SELECT CAST(NULL AS OBJECT<a INT>) AS o FROM range(2))
+-- !query schema
+struct<min(o):object<a:int>,max(o):object<a:int>>
+-- !query output
+NULL	NULL
+
+
+-- !query
+SELECT min(o).s, min(o).n, max(o).s, max(o).n FROM (
+  SELECT object(
+    's', collate(CASE id WHEN 0 THEN 'b' WHEN 1 THEN 'A' ELSE 'a' END, 'UTF8_LCASE'),
+    'n', CAST(CASE id WHEN 0 THEN 0 WHEN 1 THEN 2 ELSE 1 END AS INT)) AS o
+  FROM range(3))
+-- !query schema
+struct<min(o).s:string collate UTF8_LCASE,min(o).n:int,max(o).s:string collate UTF8_LCASE,max(o).n:int>
+-- !query output
+a	1	b	0
+
+
+-- !query
+SELECT min(o).tag, max(o).tag FROM VALUES
+  (object('z', -0.0D, 'n', double('NaN'), 'tag', 2)),
+  (object('z', 0.0D, 'n', -double('NaN'), 'tag', 1)) AS t(o)
+-- !query schema
+struct<min(o).tag:int,max(o).tag:int>
+-- !query output
+1	2
+
+
+-- !query
+SELECT min(object('n', object('m', map('k', id)))) FROM range(1)
 -- !query schema
 struct<>
 -- !query output
@@ -1612,22 +1678,22 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
   "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
   "sqlState" : "42K09",
   "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT, b: STRING>\"",
+    "dataType" : "\"OBJECT<n: OBJECT<m: MAP<STRING, BIGINT> NOT NULL> NOT NULL>\"",
     "functionName" : "`min`",
-    "sqlExpr" : "\"min(o)\""
+    "sqlExpr" : "\"min(object(n, object(m, map(k, id))))\""
   },
   "queryContext" : [ {
     "objectType" : "",
     "objectName" : "",
     "startIndex" : 8,
-    "stopIndex" : 13,
-    "fragment" : "min(o)"
+    "stopIndex" : 50,
+    "fragment" : "min(object('n', object('m', map('k', id))))"
   } ]
 }
 
 
 -- !query
-SELECT max(o) FROM object_rows
+SELECT max(object('n', object('m', map('k', id)))) FROM range(1)
 -- !query schema
 struct<>
 -- !query output
@@ -1636,16 +1702,16 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
   "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
   "sqlState" : "42K09",
   "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT, b: STRING>\"",
+    "dataType" : "\"OBJECT<n: OBJECT<m: MAP<STRING, BIGINT> NOT NULL> NOT NULL>\"",
     "functionName" : "`max`",
-    "sqlExpr" : "\"max(o)\""
+    "sqlExpr" : "\"max(object(n, object(m, map(k, id))))\""
   },
   "queryContext" : [ {
     "objectType" : "",
     "objectName" : "",
     "startIndex" : 8,
-    "stopIndex" : 13,
-    "fragment" : "max(o)"
+    "stopIndex" : 50,
+    "fragment" : "max(object('n', object('m', map('k', id))))"
   } ]
 }
 
@@ -1670,6 +1736,126 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
     "startIndex" : 8,
     "stopIndex" : 47,
     "fragment" : "greatest(object('a', 2), object('a', 1))"
+  } ]
+}
+
+
+-- !query
+SELECT least(object('a', 2), object('a', 1))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "functionName" : "`least`",
+    "sqlExpr" : "\"least(object(a, 2), object(a, 1))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 44,
+    "fragment" : "least(object('a', 2), object('a', 1))"
+  } ]
+}
+
+
+-- !query
+SELECT array_min(array(object('a', 2), object('a', 1)))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "functionName" : "`array_min`",
+    "sqlExpr" : "\"array_min(array(object(a, 2), object(a, 1)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 55,
+    "fragment" : "array_min(array(object('a', 2), object('a', 1)))"
+  } ]
+}
+
+
+-- !query
+SELECT array_max(array(object('a', 2), object('a', 1)))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "functionName" : "`array_max`",
+    "sqlExpr" : "\"array_max(array(object(a, 2), object(a, 1)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 55,
+    "fragment" : "array_max(array(object('a', 2), object('a', 1)))"
+  } ]
+}
+
+
+-- !query
+SELECT min_by(id, object('a', id)) FROM range(2)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: BIGINT NOT NULL>\"",
+    "functionName" : "`min_by`",
+    "sqlExpr" : "\"min_by(id, object(a, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 34,
+    "fragment" : "min_by(id, object('a', id))"
+  } ]
+}
+
+
+-- !query
+SELECT max_by(id, object('a', id)) FROM range(2)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: BIGINT NOT NULL>\"",
+    "functionName" : "`max_by`",
+    "sqlExpr" : "\"max_by(id, object(a, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 34,
+    "fragment" : "max_by(id, object('a', id))"
   } ]
 }
 

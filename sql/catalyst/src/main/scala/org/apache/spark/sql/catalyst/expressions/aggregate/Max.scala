@@ -47,7 +47,7 @@ case class Max(child: Expression) extends DeclarativeAggregate with UnaryLike[Ex
   override def dataType: DataType = child.dataType
 
   override def checkInputDataTypes(): TypeCheckResult =
-    TypeUtils.checkForOrderingExpr(child.dataType, prettyName)
+    TypeUtils.checkForObjectOrderingExpr(child.dataType, prettyName)
 
   final override val nodePatterns: Seq[TreePattern] = Seq(MAX)
 

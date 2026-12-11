@@ -29,8 +29,8 @@ import org.apache.spark.sql.catalyst.analysis.FunctionRegistry
 import org.apache.spark.sql.catalyst.expressions.{ArrayExists, AttributeReference, Expression, Literal, UnaryExpression}
 import org.apache.spark.sql.catalyst.expressions.Cast._
 import org.apache.spark.sql.catalyst.expressions.codegen.CodegenFallback
-import org.apache.spark.sql.catalyst.plans.physical.HashPartitioning
 import org.apache.spark.sql.catalyst.plans.logical.{LocalRelation, OneRowRelation}
+import org.apache.spark.sql.catalyst.plans.physical.HashPartitioning
 import org.apache.spark.sql.catalyst.util.DateTimeTestUtils.{withDefaultTimeZone, UTC}
 import org.apache.spark.sql.classic.Dataset
 import org.apache.spark.sql.errors.QueryCompilationErrors
@@ -312,6 +312,109 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62165: min and max over OBJECT") {
+    val rowsQuery = """
+      |SELECT id, id % 2 AS g, IF(id = 5, NULL, object(
+      |  'a', CAST(CASE id WHEN 1 THEN 0 WHEN 4 THEN NULL ELSE 1 END AS INT),
+      |  'n', object('b', CASE id
+      |    WHEN 0 THEN 'x' WHEN 1 THEN 'z' WHEN 2 THEN NULL WHEN 3 THEN 'a' ELSE 'q' END))) AS o
+      |FROM range(6)
+      |""".stripMargin
+    val expected = Row(Row(null, Row("q")), Row(1, Row("x")))
+    val nan1 = java.lang.Double.longBitsToDouble(0x7ff8000000000000L)
+    val nan2 = java.lang.Double.longBitsToDouble(0x7ff8000000000001L)
+    val floatingSchema = StructType(
+      Seq(
+        StructField("z", DoubleType, nullable = false),
+        StructField("n", DoubleType, nullable = false),
+        StructField("tag", IntegerType, nullable = false)))
+
+    for (codegen <- Seq("CODEGEN_ONLY", "NO_CODEGEN"); partitions <- Seq("1", "3")) {
+      withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false",
+        SQLConf.WHOLESTAGE_CODEGEN_ENABLED.key -> (codegen == "CODEGEN_ONLY").toString,
+        SQLConf.CODEGEN_FACTORY_MODE.key -> codegen,
+        SQLConf.SHUFFLE_PARTITIONS.key -> partitions) {
+        val rows = sql(rowsQuery)
+        val objectType = rows.schema("o").dataType
+        val aggregates = rows.agg(min($"o").as("min_o"), max($"o").as("max_o"))
+        checkAnswer(aggregates, expected)
+        checkAnswer(sql(s"SELECT min(o), max(o) FROM ($rowsQuery)"), expected)
+        assert(aggregates.schema("min_o").dataType == objectType)
+        assert(aggregates.schema("max_o").dataType == objectType)
+
+        checkAnswer(
+          rows.groupBy("g").agg(min($"o"), max($"o")),
+          Seq(
+            Row(0L, Row(null, Row("q")), Row(1, Row("x"))),
+            Row(1L, Row(0, Row("z")), Row(1, Row("a")))))
+        checkAnswer(
+          rows.groupBy($"g", $"id" < 3).agg(min($"o"), max($"o")),
+          Seq(
+            Row(0L, true, Row(1, Row(null)), Row(1, Row("x"))),
+            Row(0L, false, Row(null, Row("q")), Row(null, Row("q"))),
+            Row(1L, true, Row(0, Row("z")), Row(0, Row("z"))),
+            Row(1L, false, Row(1, Row("a")), Row(1, Row("a")))))
+
+        val allNull = sql("SELECT CAST(NULL AS OBJECT<a INT>) AS o FROM range(2)")
+        checkAnswer(allNull.agg(min($"o"), max($"o")), Row(null, null))
+        val empty = sql("SELECT object() AS o FROM range(2)")
+        checkAnswer(empty.agg(min($"o"), max($"o")), Row(Row.empty, Row.empty))
+
+        checkAnswer(
+          sql("""
+          |SELECT min(o).s, min(o).n, max(o).s, max(o).n FROM (
+          |  SELECT object(
+          |    's', collate(CASE id WHEN 0 THEN 'b' WHEN 1 THEN 'A' ELSE 'a' END, 'UTF8_LCASE'),
+          |    'n', CAST(CASE id WHEN 0 THEN 0 WHEN 1 THEN 2 ELSE 1 END AS INT)) AS o
+          |  FROM range(3))
+          |""".stripMargin),
+          Row("a", 1, "b", 0))
+
+        val floating = spark
+          .createDataFrame(
+            spark.sparkContext.parallelize(Seq(Row(-0.0d, nan1, 2), Row(0.0d, nan2, 1)), 1),
+            floatingSchema)
+          .selectExpr("object('z', z, 'n', n, 'tag', tag) AS o")
+        val floatingResult = floating.agg(min($"o"), max($"o")).head()
+        val minObject = floatingResult.getStruct(0)
+        val maxObject = floatingResult.getStruct(1)
+        assert(java.lang.Double.doubleToRawLongBits(minObject.getDouble(0)) == 0L)
+        assert(
+          java.lang.Double.doubleToRawLongBits(minObject.getDouble(1)) ==
+            java.lang.Double.doubleToLongBits(nan2))
+        assert(minObject.getInt(2) == 1)
+        assert(
+          java.lang.Double.doubleToRawLongBits(maxObject.getDouble(0)) ==
+            java.lang.Double.doubleToRawLongBits(-0.0d))
+        assert(
+          java.lang.Double.doubleToRawLongBits(maxObject.getDouble(1)) ==
+            java.lang.Double.doubleToRawLongBits(nan1))
+        assert(maxObject.getInt(2) == 2)
+      }
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      for (function <- Seq("min", "max")) {
+        val error = intercept[AnalysisException] {
+          sql(s"SELECT $function(object('n', object('m', map('k', id)))) FROM range(1)")
+        }
+        assert(error.getCondition == "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE")
+      }
+      for (query <- Seq(
+          "SELECT least(o, o) FROM (SELECT object('a', id) o FROM range(2))",
+          "SELECT greatest(o, o) FROM (SELECT object('a', id) o FROM range(2))",
+          "SELECT array_min(array(o)) FROM (SELECT object('a', id) o FROM range(2))",
+          "SELECT array_max(array(o)) FROM (SELECT object('a', id) o FROM range(2))",
+          "SELECT min_by(id, o) FROM (SELECT id, object('a', id) o FROM range(2))",
+          "SELECT max_by(id, o) FROM (SELECT id, object('a', id) o FROM range(2))")) {
+        val error = intercept[AnalysisException] { sql(query) }
+        assert(error.getCondition == "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE")
+      }
+    }
+  }
+
   test("SPARK-62161: OBJECT ordering predicates stay residual join conditions") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
@@ -538,7 +641,7 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
-  test("SPARK-62163: unsupported OBJECT joins and OBJECT min/max remain rejected") {
+  test("SPARK-62163: unsupported OBJECT joins remain rejected") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
         SQLConf.ANSI_ENABLED.key -> "true") {
@@ -549,11 +652,6 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
             |JOIN (SELECT object('m', map('k', id)) o FROM range(2)) r ON l.o $op r.o
             |""".stripMargin)
         }
-      }
-      for (query <- Seq(
-          "SELECT min(object('a', id)) FROM range(2)",
-          "SELECT max(object('a', id)) FROM range(2)")) {
-        intercept[AnalysisException] { sql(query) }
       }
     }
   }

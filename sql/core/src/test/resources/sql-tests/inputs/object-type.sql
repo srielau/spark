@@ -214,10 +214,33 @@ SELECT sort_array(array(object('a', 2), object('a', 1), NULL), false);
 -- array_sort's default comparator is built from < and >, so it orders OBJECT elements too.
 SELECT array_sort(array(object('a', 2), object('a', 1)));
 
--- ASSERT ERROR: min/max and greatest stay disabled (SPARK-62165).
-SELECT min(o) FROM object_rows;
-SELECT max(o) FROM object_rows;
+-- min/max select OBJECT values with the accepted ordering semantics (SPARK-62165).
+SELECT min(o), max(o) FROM object_rows;
+SELECT id % 2 AS p, min(o), max(o) FROM object_rows GROUP BY 1 ORDER BY 1;
+SELECT min(o), max(o) FROM VALUES
+  (object('n', object('x', 2))),
+  (object('n', object('x', 1))) AS t(o);
+SELECT min(object()), max(object()) FROM range(2);
+SELECT min(o), max(o) FROM
+  (SELECT CAST(NULL AS OBJECT<a INT>) AS o FROM range(2));
+SELECT min(o).s, min(o).n, max(o).s, max(o).n FROM (
+  SELECT object(
+    's', collate(CASE id WHEN 0 THEN 'b' WHEN 1 THEN 'A' ELSE 'a' END, 'UTF8_LCASE'),
+    'n', CAST(CASE id WHEN 0 THEN 0 WHEN 1 THEN 2 ELSE 1 END AS INT)) AS o
+  FROM range(3));
+SELECT min(o).tag, max(o).tag FROM VALUES
+  (object('z', -0.0D, 'n', double('NaN'), 'tag', 2)),
+  (object('z', 0.0D, 'n', -double('NaN'), 'tag', 1)) AS t(o);
+
+-- ASSERT ERROR: unsupported attributes fail analysis, and other ordered consumers stay disabled.
+SELECT min(object('n', object('m', map('k', id)))) FROM range(1);
+SELECT max(object('n', object('m', map('k', id)))) FROM range(1);
 SELECT greatest(object('a', 2), object('a', 1));
+SELECT least(object('a', 2), object('a', 1));
+SELECT array_min(array(object('a', 2), object('a', 1)));
+SELECT array_max(array(object('a', 2), object('a', 1)));
+SELECT min_by(id, object('a', id)) FROM range(2);
+SELECT max_by(id, object('a', id)) FROM range(2);
 
 -- Window PARTITION BY uses OBJECT equality, hashing, and ordering semantics (SPARK-62164).
 SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) AS rn
