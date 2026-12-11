@@ -346,6 +346,76 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62163: unhinted OBJECT equality uses a shuffled hash join") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false",
+        SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
+        SQLConf.PREFER_SORTMERGEJOIN.key -> "true",
+        SQLConf.SHUFFLE_PARTITIONS.key -> "2") {
+      val rows = spark.range(9).selectExpr(
+        "id", "IF(id = 8, NULL, object('a', id % 4)) AS o")
+      val left = rows.as("l")
+      val right = rows.as("r")
+      val expected = for {
+        leftId <- 0L until 8L
+        rightId <- 0L until 8L
+        if leftId % 4L == rightId % 4L
+      } yield Row(leftId, rightId)
+
+      for (nullSafe <- Seq(false, true)) {
+        val condition = if (nullSafe) {
+          col("l.o").eqNullSafe(col("r.o"))
+        } else {
+          col("l.o") === col("r.o")
+        }
+        val joined = left.join(right, condition).select(col("l.id"), col("r.id"))
+        checkAnswer(joined, if (nullSafe) expected :+ Row(8L, 8L) else expected)
+        val plan = joined.queryExecution.executedPlan
+        assert(plan.collect { case j: ShuffledHashJoinExec => j }.nonEmpty)
+        assert(plan.collect { case j: BroadcastNestedLoopJoinExec => j }.isEmpty)
+        assert(plan.collect { case j: CartesianProductExec => j }.isEmpty)
+      }
+    }
+  }
+
+  test("SPARK-62163: collated nested OBJECT keys use hash joins") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false",
+        SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
+        SQLConf.SHUFFLE_PARTITIONS.key -> "2") {
+      def rows(value: String): DataFrame = spark.range(5).selectExpr(
+        "id",
+        s"""IF(id = 4, NULL, object('nested', object('struct',
+           |  named_struct('id', id, 'array', array(
+           |    collate(IF(id = 3, CAST(NULL AS STRING), '$value'), 'UTF8_LCASE')))))) AS o
+           |""".stripMargin)
+      val left = rows("a").as("l")
+      val rawRight = rows("A").as("r")
+      val expected = (0L until 4L).map(id => Row(id, id))
+
+      for (broadcastJoin <- Seq(true, false); nullSafe <- Seq(false, true)) {
+        val right = if (broadcastJoin) broadcast(rawRight) else rawRight.hint("shuffle_hash")
+        val condition = if (nullSafe) {
+          col("l.o").eqNullSafe(col("r.o"))
+        } else {
+          col("l.o") === col("r.o")
+        }
+        val joined = left.join(right, condition).select(col("l.id"), col("r.id"))
+        checkAnswer(joined, if (nullSafe) expected :+ Row(4L, 4L) else expected)
+        val plan = joined.queryExecution.executedPlan
+        if (broadcastJoin) {
+          assert(plan.collect { case j: BroadcastHashJoinExec => j }.nonEmpty)
+        } else {
+          assert(plan.collect { case j: ShuffledHashJoinExec => j }.nonEmpty)
+        }
+        assert(plan.collect { case j: BroadcastNestedLoopJoinExec => j }.isEmpty)
+        assert(plan.collect { case j: CartesianProductExec => j }.isEmpty)
+      }
+    }
+  }
+
   test("SPARK-62163: unsupported OBJECT joins and later features remain rejected") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",

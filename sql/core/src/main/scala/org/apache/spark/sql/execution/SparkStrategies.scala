@@ -52,6 +52,7 @@ import org.apache.spark.sql.execution.streaming.runtime.{StreamingExecutionRelat
 import org.apache.spark.sql.execution.streaming.sources.MemoryPlan
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.streaming.OutputMode
+import org.apache.spark.sql.types.SqlObjectType
 
 /**
  * Converts a logical plan into zero or more SparkPlans.  This API is exposed for experimenting
@@ -243,12 +244,15 @@ abstract class SparkStrategies extends QueryPlanner[SparkPlan] {
       //   2. Pick shuffle hash join if one side is small enough to build local hash map, and is
       //      much smaller than the other side, and `spark.sql.join.preferSortMergeJoin` is false.
       //   3. Pick sort merge join if the join keys are sortable.
-      //   4. Pick cartesian product if join type is inner like.
-      //   5. Pick broadcast nested loop join as the final solution. It may OOM but we don't have
+      //   4. Pick shuffle hash join for hash-supported OBJECT keys if they are not sortable.
+      //   5. Pick cartesian product if join type is inner like.
+      //   6. Pick broadcast nested loop join as the final solution. It may OOM but we don't have
       //      other choice.
       case j @ ExtractEquiJoinKeys(joinType, leftKeys, rightKeys, nonEquiCond,
           _, left, right, hint) =>
         val hashJoinSupport = hashJoinSupported(leftKeys, rightKeys)
+        val hasObjectKey = leftKeys.concat(rightKeys).exists(
+          _.dataType.existsRecursively(_.isInstanceOf[SqlObjectType]))
         def createBroadcastHashJoin(onlyLookingAtHint: Boolean) = {
           if (hashJoinSupport) {
             val buildSide = getBroadcastBuildSide(j, onlyLookingAtHint, conf)
@@ -269,9 +273,24 @@ abstract class SparkStrategies extends QueryPlanner[SparkPlan] {
           }
         }
 
-        def createShuffleHashJoin(onlyLookingAtHint: Boolean) = {
+        def createShuffleHashJoin(
+            onlyLookingAtHint: Boolean,
+            useFallbackBuildSide: Boolean = false) = {
           if (hashJoinSupport) {
-            val buildSide = getShuffleHashJoinBuildSide(j, onlyLookingAtHint, conf)
+            val buildSide = getShuffleHashJoinBuildSide(j, onlyLookingAtHint, conf).orElse {
+              if (!useFallbackBuildSide) {
+                None
+              } else if (canBuildShuffledHashJoinLeft(joinType) &&
+                  canBuildShuffledHashJoinRight(joinType)) {
+                Some(getSmallerSide(left, right))
+              } else if (canBuildShuffledHashJoinLeft(joinType)) {
+                Some(BuildLeft)
+              } else if (canBuildShuffledHashJoinRight(joinType)) {
+                Some(BuildRight)
+              } else {
+                None
+              }
+            }
             checkHintBuildSide(onlyLookingAtHint, buildSide, joinType, hint, false)
             buildSide.map {
               buildSide =>
@@ -317,6 +336,13 @@ abstract class SparkStrategies extends QueryPlanner[SparkPlan] {
           createBroadcastHashJoin(false)
             .orElse(createShuffleHashJoin(false))
             .orElse(createSortMergeJoin())
+            .orElse {
+              if (hasObjectKey) {
+                createShuffleHashJoin(false, useFallbackBuildSide = true)
+              } else {
+                None
+              }
+            }
             .orElse(createCartesianProduct())
             .getOrElse {
               // This join could be very slow or OOM

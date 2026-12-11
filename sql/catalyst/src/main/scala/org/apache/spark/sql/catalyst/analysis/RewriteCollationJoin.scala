@@ -49,7 +49,8 @@ object RewriteCollationJoin extends Rule[LogicalPlan] {
   /**
    * Recursively process the expression in order to replace non-binary collated strings with their
    * associated collation keys. This is necessary to ensure that the join condition is evaluated
-   * correctly for all types containing non-binary collated strings, including structs and arrays.
+   * correctly for all types containing non-binary collated strings, including structs, OBJECTs,
+   * and arrays.
    */
   private def processExpression(expr: Expression, dt: DataType): Expression = {
     dt match {
@@ -61,8 +62,8 @@ object RewriteCollationJoin extends Rule[LogicalPlan] {
       case _: StringType =>
           CollationKey(expr)
 
-      // Recursively process struct fields for non-binary structs.
-      case StructType(fields) =>
+      // Recursively process struct-like fields for non-binary structs and OBJECTs.
+      case StructLike(fields) =>
         processStruct(expr, fields)
 
       // Recursively process array elements for non-binary arrays.
