@@ -214,11 +214,16 @@ SELECT sort_array(array(object('a', 2), object('a', 1), NULL), false);
 -- array_sort's default comparator is built from < and >, so it orders OBJECT elements too.
 SELECT array_sort(array(object('a', 2), object('a', 1)));
 
--- ASSERT ERROR: min/max, PARTITION BY, and greatest stay disabled (SPARK-62164, SPARK-62165).
+-- ASSERT ERROR: min/max and greatest stay disabled (SPARK-62165).
 SELECT min(o) FROM object_rows;
 SELECT max(o) FROM object_rows;
-SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) FROM object_rows;
 SELECT greatest(object('a', 2), object('a', 1));
+
+-- Window PARTITION BY uses OBJECT equality, hashing, and ordering semantics (SPARK-62164).
+SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) AS rn
+FROM object_rows ORDER BY id;
+SELECT id, row_number() OVER (PARTITION BY object('a', id % 2) ORDER BY id) AS rn
+FROM range(4) ORDER BY id;
 DROP VIEW object_rows;
 
 -- GROUP BY and DISTINCT hash OBJECT attribute values in declared order (SPARK-62162).

@@ -1651,29 +1651,6 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
-SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) FROM object_rows
--- !query schema
-struct<>
--- !query output
-org.apache.spark.sql.catalyst.ExtendedAnalysisException
-{
-  "errorClass" : "EXPRESSION_TYPE_IS_NOT_ORDERABLE",
-  "sqlState" : "42822",
-  "messageParameters" : {
-    "expr" : "\"o\"",
-    "exprType" : "\"OBJECT<a: INT, b: STRING>\""
-  },
-  "queryContext" : [ {
-    "objectType" : "",
-    "objectName" : "",
-    "startIndex" : 8,
-    "stopIndex" : 9,
-    "fragment" : "id"
-  } ]
-}
-
-
--- !query
 SELECT greatest(object('a', 2), object('a', 1))
 -- !query schema
 struct<>
@@ -1695,6 +1672,31 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
     "fragment" : "greatest(object('a', 2), object('a', 1))"
   } ]
 }
+
+
+-- !query
+SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) AS rn
+FROM object_rows ORDER BY id
+-- !query schema
+struct<id:bigint,rn:int>
+-- !query output
+1	1
+2	1
+3	1
+4	1
+5	1
+
+
+-- !query
+SELECT id, row_number() OVER (PARTITION BY object('a', id % 2) ORDER BY id) AS rn
+FROM range(4) ORDER BY id
+-- !query schema
+struct<id:bigint,rn:int>
+-- !query output
+0	1
+1	1
+2	2
+3	2
 
 
 -- !query

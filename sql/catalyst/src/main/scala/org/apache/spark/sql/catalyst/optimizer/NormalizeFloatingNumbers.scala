@@ -22,7 +22,7 @@ import org.apache.spark.sql.catalyst.expressions.{Alias, And, ArrayTransform, Ca
 import org.apache.spark.sql.catalyst.expressions.aggregate.AggregateExpression
 import org.apache.spark.sql.catalyst.expressions.codegen.{CodegenContext, ExprCode}
 import org.apache.spark.sql.catalyst.planning.{ExtractEquiJoinKeys, ExtractSingleColumnNullAwareAntiJoin}
-import org.apache.spark.sql.catalyst.plans.logical.{Aggregate, Join, LogicalPlan, Window}
+import org.apache.spark.sql.catalyst.plans.logical.{Aggregate, Join, LogicalPlan, Window, WindowGroupLimit}
 import org.apache.spark.sql.catalyst.rules.Rule
 import org.apache.spark.sql.catalyst.trees.TreePattern._
 import org.apache.spark.sql.types._
@@ -68,11 +68,14 @@ import org.apache.spark.util.ArrayImplicits._
 object NormalizeFloatingNumbers extends Rule[LogicalPlan] with PredicateHelper {
 
   def apply(plan: LogicalPlan): LogicalPlan =
-    plan.transformWithPruning(_.containsAnyPattern(WINDOW, JOIN)) {
+    plan.transformWithPruning(_.containsAnyPattern(WINDOW, WINDOW_GROUP_LIMIT, JOIN)) {
       case w: Window if w.partitionSpec.exists(p => needNormalize(p)) =>
         // Although the `windowExpressions` may refer to `partitionSpec` expressions, we don't need
         // to normalize the `windowExpressions`, as they are executed per input row and should take
         // the input row as it is.
+        w.copy(partitionSpec = w.partitionSpec.map(normalize))
+
+      case w: WindowGroupLimit if w.partitionSpec.exists(p => needNormalize(p)) =>
         w.copy(partitionSpec = w.partitionSpec.map(normalize))
 
       // Only hash join and sort merge join need the normalization. Here we catch all Joins with

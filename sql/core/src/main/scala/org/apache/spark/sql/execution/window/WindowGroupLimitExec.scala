@@ -19,9 +19,10 @@ package org.apache.spark.sql.execution.window
 
 import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.catalyst.InternalRow
-import org.apache.spark.sql.catalyst.expressions.{Ascending, Attribute, Expression, SortOrder, UnsafeProjection, UnsafeRow}
+import org.apache.spark.sql.catalyst.expressions.{Ascending, Attribute, Expression, InterpretedOrdering, SortOrder, UnsafeProjection, UnsafeRow}
 import org.apache.spark.sql.catalyst.expressions.codegen.GenerateOrdering
 import org.apache.spark.sql.catalyst.plans.physical.{AllTuples, ClusteredDistribution, Distribution, Partitioning}
+import org.apache.spark.sql.catalyst.util.UnsafeRowUtils
 import org.apache.spark.sql.execution.{SparkPlan, UnaryExecNode}
 import org.apache.spark.sql.execution.metric.{SQLMetric, SQLMetrics}
 
@@ -204,6 +205,13 @@ class GroupedLimitIterator(
   extends Iterator[InternalRow] {
 
   val grouping = UnsafeProjection.create(partitionSpec, output)
+  val groupEqualityCheck =
+    if (partitionSpec.forall(e => UnsafeRowUtils.isBinaryStable(e.dataType))) {
+      (key1: UnsafeRow, key2: UnsafeRow) => key1.equals(key2)
+    } else {
+      val ordering = InterpretedOrdering.forSchema(partitionSpec.map(_.dataType))
+      (key1: UnsafeRow, key2: UnsafeRow) => ordering.compare(key1, key2) == 0
+    }
 
   // Manage the stream and the grouping.
   var nextRow: UnsafeRow = null
@@ -243,7 +251,7 @@ class GroupedLimitIterator(
     // Before we start to fetch new input rows, make a copy of nextGroup.
     var currentGroup = nextGroup.copy()
 
-    def hasNext: Boolean = nextRowAvailable && nextGroup == currentGroup
+    def hasNext: Boolean = nextRowAvailable && groupEqualityCheck(nextGroup, currentGroup)
 
     def next(): InternalRow = {
       if (!hasNext) throw new NoSuchElementException

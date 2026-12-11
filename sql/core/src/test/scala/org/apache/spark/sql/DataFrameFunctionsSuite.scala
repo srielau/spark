@@ -29,12 +29,16 @@ import org.apache.spark.sql.catalyst.analysis.FunctionRegistry
 import org.apache.spark.sql.catalyst.expressions.{ArrayExists, AttributeReference, Expression, Literal, UnaryExpression}
 import org.apache.spark.sql.catalyst.expressions.Cast._
 import org.apache.spark.sql.catalyst.expressions.codegen.CodegenFallback
+import org.apache.spark.sql.catalyst.plans.physical.HashPartitioning
 import org.apache.spark.sql.catalyst.plans.logical.{LocalRelation, OneRowRelation}
 import org.apache.spark.sql.catalyst.util.DateTimeTestUtils.{withDefaultTimeZone, UTC}
 import org.apache.spark.sql.classic.Dataset
 import org.apache.spark.sql.errors.QueryCompilationErrors
-import org.apache.spark.sql.execution.{FileSourceScanExec, WholeStageCodegenExec}
+import org.apache.spark.sql.execution.{FileSourceScanExec, SortExec, WholeStageCodegenExec}
+import org.apache.spark.sql.execution.exchange.ShuffleExchangeExec
 import org.apache.spark.sql.execution.joins.{BroadcastHashJoinExec, BroadcastNestedLoopJoinExec, CartesianProductExec, ShuffledHashJoinExec, SortMergeJoinExec}
+import org.apache.spark.sql.execution.window.{WindowExec, WindowGroupLimitExec}
+import org.apache.spark.sql.expressions.Window
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.test.SharedSparkSession
@@ -203,6 +207,108 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
         assert(df.dropDuplicates("o").count() == 4)
         checkAnswer(sql("SELECT count(*) FROM range(3) GROUP BY object()"), Row(3L))
       }
+    }
+  }
+
+  test("SPARK-62164: window PARTITION BY on OBJECT keys") {
+    val nan1 = java.lang.Double.longBitsToDouble(0x7ff8000000000000L)
+    val nan2 = java.lang.Double.longBitsToDouble(0x7ff8000000000001L)
+    val schema = StructType(
+      Seq(
+        StructField("id", LongType, nullable = false),
+        StructField("a", IntegerType, nullable = true),
+        StructField("d", DoubleType, nullable = false),
+        StructField("label", StringType, nullable = true),
+        StructField("null_object", BooleanType, nullable = false)))
+    val data = Seq(
+      Row(0L, Int.box(0), 0.0d, "a", false),
+      Row(1L, Int.box(0), -0.0d, "A", false),
+      Row(2L, Int.box(1), nan1, "b", false),
+      Row(3L, Int.box(1), nan2, "B", false),
+      Row(4L, null, 1.0d, null, false),
+      Row(5L, null, 1.0d, null, false),
+      Row(6L, null, 2.0d, null, true),
+      Row(7L, null, 3.0d, null, true))
+    val expected = Seq(
+      Row(0L, 1),
+      Row(1L, 2),
+      Row(2L, 1),
+      Row(3L, 2),
+      Row(4L, 1),
+      Row(5L, 2),
+      Row(6L, 1),
+      Row(7L, 2))
+
+    for (codegen <- Seq("CODEGEN_ONLY", "NO_CODEGEN")) {
+      withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false",
+        SQLConf.WHOLESTAGE_CODEGEN_ENABLED.key -> (codegen == "CODEGEN_ONLY").toString,
+        SQLConf.CODEGEN_FACTORY_MODE.key -> codegen,
+        SQLConf.SHUFFLE_PARTITIONS.key -> "3") {
+        withTempView("object_window_rows") {
+          val rows = spark
+            .createDataFrame(spark.sparkContext.parallelize(data, numSlices = 4), schema)
+            .selectExpr(
+              "id",
+              """IF(null_object, NULL, object(
+              |  'a', a,
+              |  'nested', object('d', d),
+              |  'label', collate(label, 'UTF8_LCASE'),
+              |  'empty', object())) AS o""".stripMargin)
+          rows.createOrReplaceTempView("object_window_rows")
+
+          val objectWindow = Window.partitionBy("o").orderBy("id")
+          checkAnswer(rows.select($"id", row_number().over(objectWindow).as("rn")), expected)
+
+          val sqlWindow = sql("""
+            |SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) AS rn
+            |FROM object_window_rows
+            |""".stripMargin)
+          checkAnswer(sqlWindow, expected)
+          val plan = sqlWindow.queryExecution.executedPlan
+          assert(plan.collect { case _: WindowExec => 1 }.size == 1)
+          assert(plan.collect { case _: SortExec => 1 }.nonEmpty)
+          assert(plan.collect { case e: ShuffleExchangeExec => e }.exists {
+            _.outputPartitioning match {
+              case HashPartitioning(expressions, 3) =>
+                expressions.exists(_.dataType.isInstanceOf[SqlObjectType])
+              case _ => false
+            }
+          })
+
+          checkAnswer(
+            sql("""
+            |SELECT id,
+            |  row_number() OVER (
+            |    PARTITION BY o, object('g', CAST(id DIV 2 AS INT)) ORDER BY id) AS multiple,
+            |  row_number() OVER (PARTITION BY o, id % 2 ORDER BY id) AS mixed,
+            |  count(*) OVER (PARTITION BY object()) AS empty_count
+            |FROM object_window_rows
+            |ORDER BY id
+            |""".stripMargin),
+            expected.map(row => Row(row.getLong(0), row.getInt(1), 1, 8L)))
+
+          val topOne = sql("""
+            |SELECT id FROM (
+            |  SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) AS rn
+            |  FROM object_window_rows)
+            |WHERE rn = 1
+            |ORDER BY id
+            |""".stripMargin)
+          checkAnswer(topOne, Seq(Row(0L), Row(2L), Row(4L), Row(6L)))
+          assert(topOne.queryExecution.executedPlan.collect { case _: WindowGroupLimitExec =>
+            1
+          }.nonEmpty)
+        }
+      }
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val error = intercept[AnalysisException] {
+        sql("SELECT count(*) OVER (PARTITION BY object('m', map('k', id))) FROM range(2)")
+      }
+      assert(error.getCondition == "EXPRESSION_TYPE_IS_NOT_ORDERABLE")
     }
   }
 
@@ -432,7 +538,7 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
-  test("SPARK-62163: unsupported OBJECT joins and later features remain rejected") {
+  test("SPARK-62163: unsupported OBJECT joins and OBJECT min/max remain rejected") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
         SQLConf.ANSI_ENABLED.key -> "true") {
@@ -446,8 +552,7 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
       }
       for (query <- Seq(
           "SELECT min(object('a', id)) FROM range(2)",
-          "SELECT max(object('a', id)) FROM range(2)",
-          "SELECT count(*) OVER (PARTITION BY object('a', id)) FROM range(2)")) {
+          "SELECT max(object('a', id)) FROM range(2)")) {
         intercept[AnalysisException] { sql(query) }
       }
     }

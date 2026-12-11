@@ -921,9 +921,8 @@ trait CheckAnalysis extends LookupCatalog with QueryErrorsBase with PlanToString
             }
 
           case Window(_, partitionSpec, _, _, _) =>
-            // Both `partitionSpec` and `orderSpec` must be orderable. We only need an extra check
-            // for `partitionSpec` here because `orderSpec` has the type check itself.
-            partitionSpec.foreach { p =>
+            // PARTITION BY also accepts orderable OBJECT keys (SPARK-62164).
+            partitionSpec.filterNot(p => TypeUtils.isOrderableOrObject(p.dataType)).foreach { p =>
               TypeUtils.tryThrowNotOrderableExpression(p)
             }
 
