@@ -24,6 +24,7 @@ import org.apache.spark.sql.catalyst.analysis.TypeCoercion.PromoteStrings.conf
 import org.apache.spark.sql.catalyst.expressions.{
   Alias,
   ArrayJoin,
+  BinaryComparison,
   BinaryOperator,
   CaseWhen,
   Cast,
@@ -34,8 +35,6 @@ import org.apache.spark.sql.catalyst.expressions.{
   DateAdd,
   DateSub,
   Elt,
-  EqualNullSafe,
-  EqualTo,
   ExpectsInputTypes,
   Expression,
   Greatest,
@@ -827,16 +826,16 @@ abstract class TypeCoercionHelper {
     }
 
     /**
-     * SPARK-62160 equality-only OBJECT compatibility: `=`, `<=>`, and their negations compare
-     * two OBJECT values only when their attribute names match in order, after unifying
-     * corresponding attribute types field-wise like STRUCT. Returns the equality with both
-     * operands cast to the common OBJECT type, or None to leave the comparison unchanged (the
-     * type check then rejects a name/order mismatch). The inserted casts carry the
-     * [[Cast.OBJECT_EQUALITY]] tag so only this path validates them; user-facing CAST between
-     * OBJECT types (SPARK-62168) and OBJECT ordering (SPARK-62161) stay rejected.
+     * OBJECT comparison compatibility (SPARK-62160 equality, SPARK-62161 ordering): `=`, `<=>`,
+     * `<`, `<=`, `>`, `>=`, and their negations compare two OBJECT values only when their
+     * attribute names match in order, after unifying corresponding attribute types field-wise
+     * like STRUCT. Returns the comparison with both operands cast to the common OBJECT type, or
+     * None to leave it unchanged (the type check then rejects a name/order mismatch). The
+     * inserted casts carry the [[Cast.OBJECT_EQUALITY]] tag so only this path validates them;
+     * user-facing CAST between OBJECT types (SPARK-62168) stays rejected.
      */
     private def objectEqualityCasts(b: BinaryOperator): Option[Expression] = b match {
-      case _: EqualTo | _: EqualNullSafe =>
+      case _: BinaryComparison =>
         (b.left.dataType, b.right.dataType) match {
           case (l: SqlObjectType, r: SqlObjectType) if l.fields.length == r.fields.length =>
             val resolver = SQLConf.get.resolver

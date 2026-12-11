@@ -173,12 +173,53 @@ SELECT named_struct('a', 1) = named_struct('b', 1);
 SELECT named_struct('a', 1, 'b', 2) = named_struct('b', 2, 'a', 1);
 SELECT named_struct('a', CAST(NULL AS INT)) = named_struct('a', CAST(NULL AS INT));
 
--- ASSERT ERROR: ordering comparisons still reject OBJECT.
-SELECT object('a', 1) < object('a', 2);
-SELECT object('a', 1) <= object('a', 2);
-SELECT object('a', 1) > object('a', 2);
-SELECT object('a', 1) >= object('a', 2);
-SELECT o FROM (SELECT object('a', 1) AS o) ORDER BY o;
+-- Ordering compares OBJECT attributes lexicographically like STRUCT (SPARK-62161).
+SELECT object('a', 1, 'b', 2) < object('a', 1, 'b', 3);
+SELECT object('a', 1, 'b', 2) <= object('a', 1, 'b', 2);
+SELECT object('a', 2, 'b', 0) > object('a', 1, 'b', 9);
+SELECT object('a', 1, 'b', 2) >= object('a', 1, 'b', 3);
+SELECT object('a', 1) < object('a', 2L);
+SELECT object('a', CAST(NULL AS INT)) < object('a', 1);
+SELECT object('a', 1) < CAST(NULL AS OBJECT<a INT>);
+SELECT object('n', object('x', 1)) < object('n', object('x', 2));
+SELECT object() <= object();
+SELECT object('a', 1) < object('A', 2);
+
+-- ASSERT ERROR: name, order, and non-orderable attribute mismatches fail analysis.
+SELECT object('a', 1, 'b', 2) < object('a', 1, 'c', 2);
+SELECT object('a', 1, 'b', 2) < object('b', 2, 'a', 1);
+SELECT object('m', map('k', 1)) < object('m', map('k', 1));
+SELECT object('a', 1) < named_struct('a', 1);
+
+-- STRUCT ordering remains positional and name-insensitive.
+SELECT named_struct('a', 1, 'b', 9) < named_struct('b', 2, 'a', 0);
+
+-- ORDER BY an OBJECT sort key.
+-- Rows (a, b): 1 -> (2, 'x'), 2 -> (1, 'y'), 3 -> (1, NULL), 4 -> NULL, 5 -> (NULL, 'z').
+CREATE TEMPORARY VIEW object_rows AS
+  SELECT id, IF(id = 4, NULL, object(
+    'a', CAST(CASE id WHEN 1 THEN 2 WHEN 5 THEN NULL ELSE 1 END AS INT),
+    'b', CASE id WHEN 1 THEN 'x' WHEN 2 THEN 'y' WHEN 5 THEN 'z' END)) AS o
+  FROM range(1, 6);
+SELECT id FROM object_rows ORDER BY o;
+SELECT id FROM object_rows ORDER BY o ASC NULLS LAST;
+SELECT id FROM object_rows ORDER BY o DESC;
+SELECT id FROM object_rows ORDER BY o DESC NULLS FIRST;
+SELECT id FROM object_rows WHERE o > object('a', 1, 'b', 'x') ORDER BY id;
+SELECT id FROM (SELECT id, object('n', o) AS n FROM object_rows) ORDER BY n DESC NULLS LAST;
+
+-- sort_array on OBJECT elements.
+SELECT sort_array(array(object('a', 2), object('a', 1), NULL, object('a', 1)));
+SELECT sort_array(array(object('a', 2), object('a', 1), NULL), false);
+-- array_sort's default comparator is built from < and >, so it orders OBJECT elements too.
+SELECT array_sort(array(object('a', 2), object('a', 1)));
+
+-- ASSERT ERROR: min/max, PARTITION BY, and greatest stay disabled (SPARK-62164, SPARK-62165).
+SELECT min(o) FROM object_rows;
+SELECT max(o) FROM object_rows;
+SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) FROM object_rows;
+SELECT greatest(object('a', 2), object('a', 1));
+DROP VIEW object_rows;
 
 -- ASSERT ERROR: explicit CAST between distinct OBJECT types stays rejected.
 SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>);

@@ -1087,10 +1087,9 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     assert(EqualTo(lit(objectTwo, Row(1, null)), lit(objectReordered, Row(null, 1)))
       .checkInputDataTypes().isFailure)
 
-    // Ordering comparisons still reject OBJECT (SPARK-62161 owns ordering).
+    // Ordering comparisons on matching OBJECTs are covered by the SPARK-62161 tests below.
     assert(LessThan(lit(objectInt, Row(1)), lit(objectInt, Row(2)))
-      .checkInputDataTypes().asInstanceOf[DataTypeMismatch].errorSubClass ==
-      "INVALID_ORDERING_TYPE")
+      .checkInputDataTypes().isSuccess)
 
     // A non-orderable attribute rejects equality too, exactly like STRUCT fields.
     val objectMap =
@@ -1106,6 +1105,92 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     val structX = new StructType().add("x", IntegerType, nullable = false)
     val structY = new StructType().add("y", IntegerType, nullable = false)
     checkEvaluation(EqualTo(Literal.create(Row(1), structX), Literal.create(Row(1), structY)), true)
+  }
+
+  test("SPARK-62161: OBJECT ordering compares attributes lexicographically like STRUCT") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    val two = objectType(
+      StructField("a", IntegerType, nullable = true),
+      StructField("b", StringType, nullable = true))
+    val renamed = objectType(
+      StructField("a", IntegerType, nullable = true),
+      StructField("c", StringType, nullable = true))
+    val reordered = objectType(
+      StructField("b", StringType, nullable = true),
+      StructField("a", IntegerType, nullable = true))
+    val nested = objectType(StructField("o", two, nullable = true))
+    val empty = objectType()
+    def lit(dt: SqlObjectType, value: Any): Literal = Literal.create(value, dt)
+    def ops(l: Expression, r: Expression): Seq[Expression] =
+      Seq(LessThan(l, r), LessThanOrEqual(l, r), GreaterThan(l, r), GreaterThanOrEqual(l, r))
+    def checkOps(l: Expression, r: Expression, expected: Seq[Any]): Unit =
+      ops(l, r).zip(expected).foreach { case (e, v) => checkEvaluation(e, v) }
+
+    // The first differing attribute decides; an equal prefix moves on to the next attribute.
+    checkOps(lit(two, Row(1, "z")), lit(two, Row(2, "a")), Seq(true, true, false, false))
+    checkOps(lit(two, Row(1, "a")), lit(two, Row(1, "b")), Seq(true, true, false, false))
+    checkOps(lit(two, Row(1, "b")), lit(two, Row(1, "a")), Seq(false, false, true, true))
+    checkOps(lit(two, Row(1, "a")), lit(two, Row(1, "a")), Seq(false, true, false, true))
+    // A NULL attribute sorts before non-NULL values, like STRUCT fields.
+    checkOps(lit(two, Row(null, "z")), lit(two, Row(1, "a")), Seq(true, true, false, false))
+    checkOps(lit(two, Row(1, null)), lit(two, Row(1, null)), Seq(false, true, false, true))
+    // A NULL OBJECT yields NULL.
+    checkOps(lit(two, null), lit(two, Row(1, "a")), Seq(null, null, null, null))
+    // Nested and empty OBJECTs.
+    checkOps(lit(nested, Row(Row(1, "a"))), lit(nested, Row(Row(1, "b"))),
+      Seq(true, true, false, false))
+    checkOps(lit(empty, Row()), lit(empty, Row()), Seq(false, true, false, true))
+
+    // Name and attribute-order mismatches fail the type check.
+    ops(lit(two, Row(1, "a")), lit(renamed, Row(1, "a")))
+      .foreach(e => assert(e.checkInputDataTypes().isFailure))
+    ops(lit(two, Row(1, "a")), lit(reordered, Row("a", 1)))
+      .foreach(e => assert(e.checkInputDataTypes().isFailure))
+
+    // A non-orderable attribute, also inside a nested OBJECT, rejects ordering.
+    val withMap = objectType(StructField("m", MapType(StringType, StringType), nullable = true))
+    val nestedMap = objectType(StructField("o", withMap, nullable = true))
+    Seq(withMap, nestedMap).foreach { dt =>
+      ops(lit(dt, null), lit(dt, null)).foreach { e =>
+        assert(e.checkInputDataTypes().asInstanceOf[DataTypeMismatch].errorSubClass ==
+          "INVALID_ORDERING_TYPE")
+      }
+    }
+
+    // Regression: STRUCT ordering stays positional and ignores field names.
+    val structXY = new StructType().add("x", IntegerType).add("y", IntegerType)
+    val structYX = new StructType().add("y", IntegerType).add("x", IntegerType)
+    checkEvaluation(
+      LessThan(Literal.create(Row(1, 9), structXY), Literal.create(Row(2, 0), structYX)), true)
+  }
+
+  test("SPARK-62161: OBJECT sort keys and sort_array") {
+    val dt = SqlObjectType(Array(
+      StructField("a", IntegerType, nullable = true),
+      StructField("b", StringType, nullable = true)))
+    val withMap =
+      SqlObjectType(Array(StructField("m", MapType(StringType, StringType), nullable = true)))
+    def ref(t: DataType): Expression = BoundReference(0, t, nullable = true)
+
+    // A top-level OBJECT sort key is orderable; non-orderable attributes are rejected.
+    assert(SortOrder(ref(dt), Ascending).checkInputDataTypes().isSuccess)
+    assert(SortOrder(ref(withMap), Ascending).checkInputDataTypes().isFailure)
+    // The shared orderability check and the other ordering consumers still reject OBJECT
+    // (SPARK-62162 through SPARK-62165), and so do OBJECTs nested in ARRAY or STRUCT keys.
+    assert(!RowOrdering.isOrderable(dt))
+    assert(SortOrder(ref(ArrayType(dt)), Ascending).checkInputDataTypes().isFailure)
+    assert(SortOrder(ref(new StructType().add("o", dt)), Ascending)
+      .checkInputDataTypes().isFailure)
+
+    // sort_array orders OBJECT elements lexicographically, with NULL elements first ascending.
+    val arrayType = ArrayType(dt, containsNull = true)
+    val input = Literal.create(Seq(Row(2, "a"), null, Row(1, "b"), Row(1, "a")), arrayType)
+    checkEvaluation(SortArray(input, Literal(true)),
+      Seq(null, Row(1, "a"), Row(1, "b"), Row(2, "a")))
+    checkEvaluation(SortArray(input, Literal(false)),
+      Seq(Row(2, "a"), Row(1, "b"), Row(1, "a"), null))
+    assert(SortArray(Literal.create(null, ArrayType(withMap)), Literal(true))
+      .checkInputDataTypes().isFailure)
   }
 
   test("SPARK-62160: tagged nested OBJECT cast runs in interpreted and codegen paths") {

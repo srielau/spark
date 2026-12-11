@@ -149,6 +149,52 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62161: OBJECT ordering, ORDER BY, and sort_array") {
+    for (ansi <- Seq("true", "false"); codegen <- Seq("CODEGEN_ONLY", "NO_CODEGEN")) {
+      withSQLConf(
+          SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+          SQLConf.CASE_SENSITIVE.key -> "false",
+          SQLConf.ANSI_ENABLED.key -> ansi,
+          SQLConf.WHOLESTAGE_CODEGEN_ENABLED.key -> (codegen == "CODEGEN_ONLY").toString,
+          SQLConf.CODEGEN_FACTORY_MODE.key -> codegen) {
+        val rows = """
+          |SELECT id, IF(id = 4, NULL,
+          |  object('a', IF(id = 5, NULL, CAST(2 - id % 2 AS INT)), 'b', CAST(id AS STRING))) o
+          |FROM range(6)
+          |""".stripMargin
+        // (a, b): 0 -> (2,0), 1 -> (1,1), 2 -> (2,2), 3 -> (1,3), 4 -> NULL, 5 -> (NULL,5)
+        checkAnswer(sql(s"SELECT id FROM ($rows) WHERE o < object('a', 2L, 'b', '1')"),
+          Seq(Row(0L), Row(1L), Row(3L), Row(5L)))
+        assert(sql(s"SELECT id FROM ($rows) ORDER BY o NULLS LAST").collect().map(_.getLong(0))
+          .toSeq == Seq(5L, 1L, 3L, 0L, 2L, 4L))
+        assert(sql(s"SELECT id FROM ($rows) ORDER BY o DESC").collect().map(_.getLong(0))
+          .toSeq == Seq(2L, 0L, 3L, 1L, 5L, 4L))
+        checkAnswer(sql(s"SELECT sort_array(collect_list(o), false)[0].b FROM ($rows)"),
+          Row("2"))
+      }
+    }
+  }
+
+  test("SPARK-62161: OBJECT ordering predicates do not become join keys") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.CROSS_JOINS_ENABLED.key -> "true",
+        SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
+        SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false") {
+      val df = sql("""
+        |SELECT l.id, r.id FROM
+        |  (SELECT id, object('a', id) o FROM range(2)) l
+        |JOIN
+        |  (SELECT id, object('a', id) o FROM range(2)) r
+        |ON l.o = r.o AND l.o <= r.o
+        |""".stripMargin)
+      checkAnswer(df, Seq(Row(0L, 0L), Row(1L, 1L)))
+      assert(df.queryExecution.executedPlan.collect {
+        case c: CartesianProductExec => c
+      }.nonEmpty)
+    }
+  }
+
   test("SPARK-62160: OBJECT joins use residual equality") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",

@@ -915,7 +915,8 @@ trait CheckAnalysis extends LookupCatalog with QueryErrorsBase with PlanToString
             throw QueryCompilationErrors.unpivotValueDataTypeMismatchError(up.values.get)
 
           case Sort(orders, _, _, _) =>
-            orders.foreach { order =>
+            // ORDER BY also accepts orderable OBJECT keys (SPARK-62161).
+            orders.filterNot(o => TypeUtils.isOrderableOrObject(o.dataType)).foreach { order =>
               TypeUtils.tryThrowNotOrderableExpression(order)
             }
 

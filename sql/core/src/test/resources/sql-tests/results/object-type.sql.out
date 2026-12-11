@@ -1314,7 +1314,135 @@ true
 
 
 -- !query
-SELECT object('a', 1) < object('a', 2)
+SELECT object('a', 1, 'b', 2) < object('a', 1, 'b', 3)
+-- !query schema
+struct<(object(a, 1, b, 2) < object(a, 1, b, 3)):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object('a', 1, 'b', 2) <= object('a', 1, 'b', 2)
+-- !query schema
+struct<(object(a, 1, b, 2) <= object(a, 1, b, 2)):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object('a', 2, 'b', 0) > object('a', 1, 'b', 9)
+-- !query schema
+struct<(object(a, 2, b, 0) > object(a, 1, b, 9)):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object('a', 1, 'b', 2) >= object('a', 1, 'b', 3)
+-- !query schema
+struct<(object(a, 1, b, 2) >= object(a, 1, b, 3)):boolean>
+-- !query output
+false
+
+
+-- !query
+SELECT object('a', 1) < object('a', 2L)
+-- !query schema
+struct<(object(a, 1) < object(a, 2)):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object('a', CAST(NULL AS INT)) < object('a', 1)
+-- !query schema
+struct<(object(a, CAST(NULL AS INT)) < object(a, 1)):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object('a', 1) < CAST(NULL AS OBJECT<a INT>)
+-- !query schema
+struct<(object(a, 1) < CAST(NULL AS OBJECT<a: INT>)):boolean>
+-- !query output
+NULL
+
+
+-- !query
+SELECT object('n', object('x', 1)) < object('n', object('x', 2))
+-- !query schema
+struct<(object(n, object(x, 1)) < object(n, object(x, 2))):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object() <= object()
+-- !query schema
+struct<(object() <= object()):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object('a', 1) < object('A', 2)
+-- !query schema
+struct<(object(a, 1) < object(A, 2)):boolean>
+-- !query output
+true
+
+
+-- !query
+SELECT object('a', 1, 'b', 2) < object('a', 1, 'c', 2)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.BINARY_OP_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "left" : "\"OBJECT<a: INT NOT NULL, b: INT NOT NULL>\"",
+    "right" : "\"OBJECT<a: INT NOT NULL, c: INT NOT NULL>\"",
+    "sqlExpr" : "\"(object(a, 1, b, 2) < object(a, 1, c, 2))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 54,
+    "fragment" : "object('a', 1, 'b', 2) < object('a', 1, 'c', 2)"
+  } ]
+}
+
+
+-- !query
+SELECT object('a', 1, 'b', 2) < object('b', 2, 'a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.BINARY_OP_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "left" : "\"OBJECT<a: INT NOT NULL, b: INT NOT NULL>\"",
+    "right" : "\"OBJECT<b: INT NOT NULL, a: INT NOT NULL>\"",
+    "sqlExpr" : "\"(object(a, 1, b, 2) < object(b, 2, a, 1))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 54,
+    "fragment" : "object('a', 1, 'b', 2) < object('b', 2, 'a', 1)"
+  } ]
+}
+
+
+-- !query
+SELECT object('m', map('k', 1)) < object('m', map('k', 1))
 -- !query schema
 struct<>
 -- !query output
@@ -1323,22 +1451,230 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
   "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
   "sqlState" : "42K09",
   "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "dataType" : "\"OBJECT<m: MAP<STRING, INT> NOT NULL>\"",
     "functionName" : "`<`",
-    "sqlExpr" : "\"(object(a, 1) < object(a, 2))\""
+    "sqlExpr" : "\"(object(m, map(k, 1)) < object(m, map(k, 1)))\""
   },
   "queryContext" : [ {
     "objectType" : "",
     "objectName" : "",
     "startIndex" : 8,
-    "stopIndex" : 38,
-    "fragment" : "object('a', 1) < object('a', 2)"
+    "stopIndex" : 58,
+    "fragment" : "object('m', map('k', 1)) < object('m', map('k', 1))"
   } ]
 }
 
 
 -- !query
-SELECT object('a', 1) <= object('a', 2)
+SELECT object('a', 1) < named_struct('a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.BINARY_OP_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "left" : "\"OBJECT<a: INT NOT NULL>\"",
+    "right" : "\"STRUCT<a: INT NOT NULL>\"",
+    "sqlExpr" : "\"(object(a, 1) < named_struct(a, 1))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 44,
+    "fragment" : "object('a', 1) < named_struct('a', 1)"
+  } ]
+}
+
+
+-- !query
+SELECT named_struct('a', 1, 'b', 9) < named_struct('b', 2, 'a', 0)
+-- !query schema
+struct<(named_struct(a, 1, b, 9) < named_struct(b, 2, a, 0)):boolean>
+-- !query output
+true
+
+
+-- !query
+CREATE TEMPORARY VIEW object_rows AS
+  SELECT id, IF(id = 4, NULL, object(
+    'a', CAST(CASE id WHEN 1 THEN 2 WHEN 5 THEN NULL ELSE 1 END AS INT),
+    'b', CASE id WHEN 1 THEN 'x' WHEN 2 THEN 'y' WHEN 5 THEN 'z' END)) AS o
+  FROM range(1, 6)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT id FROM object_rows ORDER BY o
+-- !query schema
+struct<id:bigint>
+-- !query output
+4
+5
+3
+2
+1
+
+
+-- !query
+SELECT id FROM object_rows ORDER BY o ASC NULLS LAST
+-- !query schema
+struct<id:bigint>
+-- !query output
+5
+3
+2
+1
+4
+
+
+-- !query
+SELECT id FROM object_rows ORDER BY o DESC
+-- !query schema
+struct<id:bigint>
+-- !query output
+1
+2
+3
+5
+4
+
+
+-- !query
+SELECT id FROM object_rows ORDER BY o DESC NULLS FIRST
+-- !query schema
+struct<id:bigint>
+-- !query output
+4
+1
+2
+3
+5
+
+
+-- !query
+SELECT id FROM object_rows WHERE o > object('a', 1, 'b', 'x') ORDER BY id
+-- !query schema
+struct<id:bigint>
+-- !query output
+1
+2
+
+
+-- !query
+SELECT id FROM (SELECT id, object('n', o) AS n FROM object_rows) ORDER BY n DESC NULLS LAST
+-- !query schema
+struct<id:bigint>
+-- !query output
+1
+2
+3
+5
+4
+
+
+-- !query
+SELECT sort_array(array(object('a', 2), object('a', 1), NULL, object('a', 1)))
+-- !query schema
+struct<sort_array(array(object(a, 2), object(a, 1), NULL, object(a, 1)), true):array<object<a:int>>>
+-- !query output
+[null,{"a":1},{"a":1},{"a":2}]
+
+
+-- !query
+SELECT sort_array(array(object('a', 2), object('a', 1), NULL), false)
+-- !query schema
+struct<sort_array(array(object(a, 2), object(a, 1), NULL), false):array<object<a:int>>>
+-- !query output
+[{"a":2},{"a":1},null]
+
+
+-- !query
+SELECT array_sort(array(object('a', 2), object('a', 1)))
+-- !query schema
+struct<array_sort(array(object(a, 2), object(a, 1)), lambdafunction((IF(((namedlambdavariable() IS NULL) AND (namedlambdavariable() IS NULL)), 0, (IF((namedlambdavariable() IS NULL), 1, (IF((namedlambdavariable() IS NULL), -1, (IF((namedlambdavariable() < namedlambdavariable()), -1, (IF((namedlambdavariable() > namedlambdavariable()), 1, 0)))))))))), namedlambdavariable(), namedlambdavariable())):array<object<a:int>>>
+-- !query output
+[{"a":1},{"a":2}]
+
+
+-- !query
+SELECT min(o) FROM object_rows
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT, b: STRING>\"",
+    "functionName" : "`min`",
+    "sqlExpr" : "\"min(o)\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 13,
+    "fragment" : "min(o)"
+  } ]
+}
+
+
+-- !query
+SELECT max(o) FROM object_rows
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<a: INT, b: STRING>\"",
+    "functionName" : "`max`",
+    "sqlExpr" : "\"max(o)\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 13,
+    "fragment" : "max(o)"
+  } ]
+}
+
+
+-- !query
+SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) FROM object_rows
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+  "sqlState" : "42822",
+  "messageParameters" : {
+    "expr" : "\"o\"",
+    "exprType" : "\"OBJECT<a: INT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 9,
+    "fragment" : "id"
+  } ]
+}
+
+
+-- !query
+SELECT greatest(object('a', 2), object('a', 1))
 -- !query schema
 struct<>
 -- !query output
@@ -1348,89 +1684,25 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
   "sqlState" : "42K09",
   "messageParameters" : {
     "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
-    "functionName" : "`<=`",
-    "sqlExpr" : "\"(object(a, 1) <= object(a, 2))\""
+    "functionName" : "`greatest`",
+    "sqlExpr" : "\"greatest(object(a, 2), object(a, 1))\""
   },
   "queryContext" : [ {
     "objectType" : "",
     "objectName" : "",
     "startIndex" : 8,
-    "stopIndex" : 39,
-    "fragment" : "object('a', 1) <= object('a', 2)"
+    "stopIndex" : 47,
+    "fragment" : "greatest(object('a', 2), object('a', 1))"
   } ]
 }
 
 
 -- !query
-SELECT object('a', 1) > object('a', 2)
+DROP VIEW object_rows
 -- !query schema
 struct<>
 -- !query output
-org.apache.spark.sql.catalyst.ExtendedAnalysisException
-{
-  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
-  "sqlState" : "42K09",
-  "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
-    "functionName" : "`>`",
-    "sqlExpr" : "\"(object(a, 1) > object(a, 2))\""
-  },
-  "queryContext" : [ {
-    "objectType" : "",
-    "objectName" : "",
-    "startIndex" : 8,
-    "stopIndex" : 38,
-    "fragment" : "object('a', 1) > object('a', 2)"
-  } ]
-}
 
-
--- !query
-SELECT object('a', 1) >= object('a', 2)
--- !query schema
-struct<>
--- !query output
-org.apache.spark.sql.catalyst.ExtendedAnalysisException
-{
-  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
-  "sqlState" : "42K09",
-  "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
-    "functionName" : "`>=`",
-    "sqlExpr" : "\"(object(a, 1) >= object(a, 2))\""
-  },
-  "queryContext" : [ {
-    "objectType" : "",
-    "objectName" : "",
-    "startIndex" : 8,
-    "stopIndex" : 39,
-    "fragment" : "object('a', 1) >= object('a', 2)"
-  } ]
-}
-
-
--- !query
-SELECT o FROM (SELECT object('a', 1) AS o) ORDER BY o
--- !query schema
-struct<>
--- !query output
-org.apache.spark.sql.catalyst.ExtendedAnalysisException
-{
-  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
-  "sqlState" : "42K09",
-  "messageParameters" : {
-    "dataType" : "\"OBJECT<a: INT NOT NULL>\"",
-    "functionName" : "`sortorder`",
-    "sqlExpr" : "\"o ASC NULLS FIRST\""
-  },
-  "queryContext" : [ {
-    "objectType" : "",
-    "objectName" : "",
-    "startIndex" : 53,
-    "stopIndex" : 53,
-    "fragment" : "o"
-  } ]
-}
 
 
 -- !query

@@ -1396,10 +1396,17 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
       EqualTo(lit(objectTwo, Row(1, "x")), lit(objectReordered, Row("x", 1))),
       EqualTo(lit(objectTwo, Row(1, "x")), lit(objectReordered, Row("x", 1))))
 
-    // Ordering comparisons are not part of the OBJECT equality path.
-    ruleTest(implicitTypeCastsRule,
-      GreaterThan(lit(objectInt, Row(1)), lit(objectLong, Row(1L))),
-      GreaterThan(lit(objectInt, Row(1)), lit(objectLong, Row(1L))))
+    // Ordering comparisons coerce the same way (SPARK-62161), and keep rejecting mismatches.
+    Seq[(Expression, Expression) => Expression](
+      LessThan(_, _), LessThanOrEqual(_, _), GreaterThan(_, _), GreaterThanOrEqual(_, _)
+    ).foreach { op =>
+      ruleTest(implicitTypeCastsRule,
+        op(lit(objectInt, Row(1)), lit(objectLong, Row(1L))),
+        op(Cast(lit(objectInt, Row(1)), objectLong), lit(objectLong, Row(1L))))
+      ruleTest(implicitTypeCastsRule,
+        op(lit(objectTwo, Row(1, "x")), lit(objectReordered, Row("x", 1))),
+        op(lit(objectTwo, Row(1, "x")), lit(objectReordered, Row("x", 1))))
+    }
 
     // OBJECT and STRUCT remain incompatible types.
     ruleTest(implicitTypeCastsRule,
