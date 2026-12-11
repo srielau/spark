@@ -25,6 +25,7 @@ import org.apache.spark.sql.catalyst.analysis.{caseInsensitiveResolution, caseSe
 import org.apache.spark.sql.catalyst.analysis.TypeCheckResult.DataTypeMismatch
 import org.apache.spark.sql.catalyst.dsl.expressions._
 import org.apache.spark.sql.catalyst.expressions.codegen.{CodegenContext, GenerateUnsafeProjection}
+import org.apache.spark.sql.catalyst.trees.TreeNodeTag
 import org.apache.spark.sql.catalyst.util._
 import org.apache.spark.sql.catalyst.util.TypeUtils.ordinalNumber
 import org.apache.spark.sql.errors.QueryCompilationErrors
@@ -1208,9 +1209,13 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
 
   test("SPARK-62168: explicit OBJECT cast matches attributes by name and order") {
     def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
-    def explicitCast(input: Expression, to: DataType, ansiEnabled: Boolean = false): Cast = {
+    def explicitCast(
+        input: Expression,
+        to: DataType,
+        ansiEnabled: Boolean = false,
+        tag: TreeNodeTag[Unit] = Cast.USER_SPECIFIED_CAST): Cast = {
       val cast = Cast(input, to, ansiEnabled)
-      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      cast.setTagValue(tag, ())
       cast
     }
 
@@ -1236,7 +1241,19 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
         checkEvaluation(cast, null, InternalRow(null))
       }
 
+      val nonNullString = objectType(StructField("a", StringType, nullable = false))
+      val nonNullInt = objectType(StructField("a", IntegerType, nullable = false))
+      val nonNullInput = Literal.create(Row("1"), nonNullString)
+      val ansiNotNullCast = explicitCast(nonNullInput, nonNullInt, ansiEnabled = true)
+      assert(ansiNotNullCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(ansiNotNullCast, Row(1))
+      assert(explicitCast(nonNullInput, nonNullInt).checkInputDataTypes().isFailure)
+      val nullableString = objectType(StructField("a", StringType, nullable = true))
+      assert(explicitCast(Literal.create(Row("1"), nullableString), nonNullInt,
+        ansiEnabled = true).checkInputDataTypes().isFailure)
+
       val two = objectType(StructField("a", StringType), StructField("b", StringType))
+      val converted = objectType(StructField("a", IntegerType), StructField("b", IntegerType))
       val reordered = objectType(StructField("b", IntegerType), StructField("a", IntegerType))
       val renamed = objectType(StructField("a", IntegerType), StructField("c", IntegerType))
       val degree = objectType(StructField("a", IntegerType))
@@ -1245,12 +1262,22 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
         StructField("b", ArrayType(IntegerType)))
       val twoInput = Literal.create(Row("1", "2"), two)
 
-      Seq(reordered, renamed, degree, incompatible).foreach { target =>
-        assert(explicitCast(twoInput, target).checkInputDataTypes().isFailure)
+      Seq(Cast.USER_SPECIFIED_CAST, Cast.RECOLORED_USER_CAST).foreach { tag =>
+        assert(explicitCast(twoInput, converted, tag = tag).checkInputDataTypes().isSuccess)
+        Seq(reordered, renamed, degree, incompatible).foreach { target =>
+          assert(explicitCast(twoInput, target, tag = tag).checkInputDataTypes().isFailure)
+        }
       }
       assert(explicitCast(twoInput, StructType(two.fields)).checkInputDataTypes().isFailure)
       assert(explicitCast(Literal.create(Row("1", "2"), StructType(two.fields)), two)
         .checkInputDataTypes().isFailure)
+
+      val tryCast = Cast(twoInput, converted, evalMode = EvalMode.TRY)
+      tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      assert(tryCast.checkInputDataTypes().isFailure)
+      val unrelatedTagCast = Cast(twoInput, converted)
+      unrelatedTagCast.setTagValue(TreeNodeTag[Unit]("unrelated_object_cast"), ())
+      assert(unrelatedTagCast.checkInputDataTypes().isFailure)
 
       val assignment = Cast(Literal.create(Row("1"), objectType(StructField("a", StringType))),
         objectType(StructField("b", IntegerType)), ansiEnabled = true)

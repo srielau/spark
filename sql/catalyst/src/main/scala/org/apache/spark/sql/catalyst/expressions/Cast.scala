@@ -377,6 +377,43 @@ object Cast extends QueryErrorsBase {
     case _ => false
   }
 
+  private def canCastForExplicitObject(
+      from: DataType,
+      to: DataType,
+      canCast: (DataType, DataType) => Boolean): Boolean = {
+    def hasMatchingObjectShape(from: DataType, to: DataType): Boolean = (from, to) match {
+      case (f: SqlObjectType, t: SqlObjectType) =>
+        val resolver = SQLConf.get.resolver
+        f.fields.length == t.fields.length &&
+          f.fields.zip(t.fields).forall { case (fromField, toField) =>
+            resolver(fromField.name, toField.name) &&
+              hasMatchingObjectShape(fromField.dataType, toField.dataType)
+          }
+      case (_: SqlObjectType, _) | (_, _: SqlObjectType) => false
+      case (ArrayType(fromType, _), ArrayType(toType, _)) =>
+        hasMatchingObjectShape(fromType, toType)
+      case (MapType(fromKey, fromValue, _), MapType(toKey, toValue, _)) =>
+        hasMatchingObjectShape(fromKey, toKey) && hasMatchingObjectShape(fromValue, toValue)
+      case (StructType(fromFields), StructType(toFields)) =>
+        fromFields.length == toFields.length &&
+          fromFields.zip(toFields).forall { case (fromField, toField) =>
+            hasMatchingObjectShape(fromField.dataType, toField.dataType)
+          }
+      case _ =>
+        !from.existsRecursively(_.isInstanceOf[SqlObjectType]) &&
+          !to.existsRecursively(_.isInstanceOf[SqlObjectType])
+    }
+
+    def objectToStruct(dataType: DataType): DataType = dataType.transformRecursively {
+      case o: SqlObjectType =>
+        StructType(o.fields.map { field =>
+          field.copy(dataType = objectToStruct(field.dataType))
+        })
+    }
+
+    hasMatchingObjectShape(from, to) && canCast(objectToStruct(from), objectToStruct(to))
+  }
+
   /**
    * Whether a cast that stores a value of type `from` in a table column of type `to` is valid.
    * Such a cast also turns a FILE of any mode into the FILE EXTERNAL of the column, which an
@@ -1152,7 +1189,7 @@ case class Cast(
     } else if (!isTryCast &&
         (containsTag(Cast.USER_SPECIFIED_CAST) || containsTag(Cast.RECOLORED_USER_CAST)) &&
         child.dataType.isInstanceOf[SqlObjectType] && dataType.isInstanceOf[SqlObjectType]) {
-      Cast.canCastForObjectAssignment(child.dataType, dataType, canCastFn)
+      Cast.canCastForExplicitObject(child.dataType, dataType, canCastFn)
     } else {
       canCastFn(child.dataType, dataType)
     }
