@@ -23,7 +23,8 @@ import org.apache.spark.sql.connector.catalog.InMemoryCatalog
 import org.apache.spark.sql.connector.catalog.InMemoryRowLevelOperationTableCatalog
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.test.SharedSparkSession
-import org.apache.spark.sql.types.{ArrayType, DoubleType, IntegerType, MapType, StringType, StructField, StructType}
+import org.apache.spark.sql.types.{
+  ArrayType, DoubleType, IntegerType, MapType, StringType, StructField, StructType}
 
 class SqlObjectAssignmentSuite extends QueryTest with SharedSparkSession {
 
