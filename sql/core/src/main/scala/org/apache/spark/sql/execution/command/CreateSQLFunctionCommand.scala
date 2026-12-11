@@ -171,7 +171,9 @@ case class CreateSQLFunctionCommand(
             case _ => throw SparkException.internalError(
               "Unexpected return type for a scalar SQL UDF.")
           }
-          val outputCast = Seq(Alias(Cast(outputExpr, retType), name.funcName)())
+          val cast = Cast(outputExpr, retType)
+          cast.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+          val outputCast = Seq(Alias(cast, name.funcName)())
           Project(outputCast, inputPlan)
         }.getOrElse {
           // If no explicit RETURNS clause is present, infer the result type from the function body.

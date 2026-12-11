@@ -1984,7 +1984,9 @@ class SessionCatalog(
       }.getOrElse(Nil)
 
       val body = if (query.isDefined) ScalarSubquery(query.get) else expression.get
-      Project(Alias(Cast(body, returnType), funcName)() :: Nil, Project(inputs, OneRowRelation()))
+      val returnCast = Cast(body, returnType)
+      returnCast.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+      Project(Alias(returnCast, funcName)() :: Nil, Project(inputs, OneRowRelation()))
     }
   }
 

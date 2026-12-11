@@ -407,7 +407,7 @@ object ResolveDefaultColumns extends QueryErrorsBase
       colName: String): Option[Expression] = {
     expr match {
       case e if e.foldable && !Seq(targetType, e.dataType).exists(_ match {
-        case _: BooleanType | _: ArrayType | _: StructType | _: MapType => true
+        case _: BooleanType | _: ArrayType | _: StructType | _: SqlObjectType | _: MapType => true
         case _ => false
       }) =>
         val casted = Cast(e, targetType, Some(conf.sessionLocalTimeZone), evalMode = EvalMode.TRY)
@@ -442,7 +442,9 @@ object ResolveDefaultColumns extends QueryErrorsBase
       case equivalent if equivalent.dataType == supplanted =>
         equivalent
       case _ if Cast.canAssignDefaultValue(analyzed.dataType, supplanted) =>
-        Cast(analyzed, supplanted, Some(conf.sessionLocalTimeZone))
+        val cast = Cast(analyzed, supplanted, Some(conf.sessionLocalTimeZone))
+        cast.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+        cast
       case other =>
         defaultValueFromWiderTypeLiteral(other, supplanted, colName).getOrElse(
           throw QueryCompilationErrors.defaultValuesDataTypeError(

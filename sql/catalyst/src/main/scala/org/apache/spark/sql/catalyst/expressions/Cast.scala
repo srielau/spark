@@ -309,6 +309,9 @@ object Cast extends QueryErrorsBase {
    */
   val BY_TABLE_INSERTION = TreeNodeTag[Unit]("by_table_insertion")
 
+  /** A tag to identify an internal cast that implements assignment to a declared OBJECT type. */
+  val OBJECT_ASSIGNMENT = TreeNodeTag[Unit]("object_assignment")
+
   /**
    * A tag to identify an internal OBJECT comparison coercion (SPARK-62160, SPARK-62161): a cast
    * the analyzer adds between OBJECTs with matching attribute names, in order, for the
@@ -338,6 +341,41 @@ object Cast extends QueryErrorsBase {
       case _ => canCast(from, to)
     }
 
+  private def canCastForObjectAssignment(
+      from: DataType,
+      to: DataType,
+      canCast: (DataType, DataType) => Boolean): Boolean = (from, to) match {
+    case (f: SqlObjectType, t: SqlObjectType) =>
+      val resolver = SQLConf.get.resolver
+      f.fields.length == t.fields.length &&
+        f.fields.zip(t.fields).forall { case (fromField, toField) =>
+          resolver(fromField.name, toField.name) &&
+            canCastForObjectAssignment(fromField.dataType, toField.dataType, canCast) &&
+            resolvableNullability(
+              fromField.nullable || forceNullable(fromField.dataType, toField.dataType),
+              toField.nullable)
+        }
+    case (ArrayType(fromType, fn), ArrayType(toType, tn)) =>
+      canCastForObjectAssignment(fromType, toType, canCast) &&
+        resolvableNullability(fn || forceNullable(fromType, toType), tn)
+    case (MapType(fromKey, fromValue, fn), MapType(toKey, toValue, tn)) =>
+      !castsToFile(fromKey, toKey) &&
+        canCastForObjectAssignment(fromKey, toKey, canCast) &&
+        !forceNullable(fromKey, toKey) &&
+        canCastForObjectAssignment(fromValue, toValue, canCast) &&
+        resolvableNullability(fn || forceNullable(fromValue, toValue), tn)
+    case (StructType(fromFields), StructType(toFields)) =>
+      fromFields.length == toFields.length &&
+        fromFields.zip(toFields).forall { case (fromField, toField) =>
+          canCastForObjectAssignment(fromField.dataType, toField.dataType, canCast) &&
+            resolvableNullability(
+              fromField.nullable || forceNullable(fromField.dataType, toField.dataType),
+              toField.nullable)
+        }
+    case (_: SqlObjectType, _) | (_, _: SqlObjectType) => false
+    case _ => canCast(from, to)
+  }
+
   /**
    * Whether a cast that stores a value of type `from` in a table column of type `to` is valid.
    * Such a cast also turns a FILE of any mode into the FILE EXTERNAL of the column, which an
@@ -348,7 +386,8 @@ object Cast extends QueryErrorsBase {
       from: DataType,
       to: DataType,
       canCast: (DataType, DataType) => Boolean): Boolean = {
-    canCast(from, to) || (to.existsRecursively(_.isInstanceOf[FileType]) &&
+    canCastForObjectAssignment(from, to, canCast) ||
+      (to.existsRecursively(_.isInstanceOf[FileType]) &&
       canCast(from, to.transformRecursively { case _: FileType => FileType() }))
   }
 
@@ -647,6 +686,13 @@ object Cast extends QueryErrorsBase {
       case (s1: StructType, s2: StructType) =>
         s1.length == s2.length && s1.fields.zip(s2.fields).forall {
           case (f1, f2) => resolvableNullability(f1.nullable, f2.nullable) &&
+            canAssignDefaultValue(f1.dataType, f2.dataType)
+        }
+      case (o1: SqlObjectType, o2: SqlObjectType) =>
+        val resolver = SQLConf.get.resolver
+        o1.fields.length == o2.fields.length && o1.fields.zip(o2.fields).forall {
+          case (f1, f2) => resolver(f1.name, f2.name) &&
+            resolvableNullability(f1.nullable, f2.nullable) &&
             canAssignDefaultValue(f1.dataType, f2.dataType)
         }
       case (ArrayType(fromType, fn), ArrayType(toType, tn)) =>
@@ -1093,6 +1139,8 @@ case class Cast(
     }
     val canCast = if (containsTag(Cast.BY_TABLE_INSERTION)) {
       Cast.canCastForTableInsertion(child.dataType, dataType, canCastFn)
+    } else if (containsTag(Cast.OBJECT_ASSIGNMENT)) {
+      Cast.canCastForObjectAssignment(child.dataType, dataType, canCastFn)
     } else if (containsTag(Cast.OBJECT_EQUALITY)) {
       Cast.canCastForObjectEquality(child.dataType, dataType)
     } else {
@@ -1906,8 +1954,8 @@ case class Cast(
           castArray(from.asInstanceOf[ArrayType].elementType, array.elementType)
         case map: MapType => castMap(from.asInstanceOf[MapType], map)
         case struct: StructType => castStruct(from.asInstanceOf[StructType], struct)
-        // OBJECT values are struct-shaped rows; the comparison coercion (SPARK-62160) is the only
-        // source of these casts, so the attributes already match by name and order.
+        // OBJECT values are struct-shaped rows. Internal comparison and assignment coercions
+        // validate that the attributes match by name and order before evaluation.
         case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
           castStruct(
             StructType(from.asInstanceOf[SqlObjectType].fields),
@@ -2044,8 +2092,8 @@ case class Cast(
       castArrayCode(from.asInstanceOf[ArrayType].elementType, array.elementType, ctx)
     case map: MapType => castMapCode(from.asInstanceOf[MapType], map, ctx)
     case struct: StructType => castStructCode(from.asInstanceOf[StructType], struct, ctx)
-    // OBJECT values are struct-shaped rows; the comparison coercion (SPARK-62160) is the only
-    // source of these casts, so the attributes already match by name and order.
+    // OBJECT values are struct-shaped rows. Internal comparison and assignment coercions validate
+    // that the attributes match by name and order before evaluation.
     case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
       castStructCode(
         StructType(from.asInstanceOf[SqlObjectType].fields),

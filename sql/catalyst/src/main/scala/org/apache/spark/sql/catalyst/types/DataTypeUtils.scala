@@ -151,6 +151,24 @@ object DataTypeUtils {
           keyCompatible && valueCompatible
         }
 
+      case (w: SqlObjectType, r: SqlObjectType) =>
+        w.fields.zip(r.fields).zipWithIndex.foreach { case ((wField, rField), i) =>
+          if (!resolver(wField.name, rField.name)) {
+            throw QueryCompilationErrors.incompatibleDataToTableUnexpectedColumnNameError(
+              tableName, context, i, rField.name, wField.name)
+          }
+        }
+        canWrite(
+          tableName,
+          StructType(w.fields),
+          StructType(r.fields),
+          byName = false,
+          resolver,
+          context,
+          storeAssignmentPolicy,
+          addError,
+          ansiStoreAssignmentCastCheck)
+
       case (StructType(writeFields), StructType(readFields)) =>
         var fieldCompatible = true
         readFields.zip(writeFields).zipWithIndex.foreach {
