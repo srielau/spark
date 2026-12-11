@@ -253,15 +253,36 @@ object ExprUtils extends EvalHelper with QueryErrorsBase {
       // Other types that are not orderable, such as MAP, are handled elsewhere.
       if (expr.dataType.existsRecursively(
         t => t.isInstanceOf[VariantType] || t.isInstanceOf[FileType])) {
-        expr.failAnalysis(
-          errorClass = "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
-          messageParameters = Map(
-            "sqlExpr" -> toSQLExpr(expr),
-            "dataType" -> toSQLType(expr.dataType)))
+        failNotGroupable(expr)
+      }
+      checkObjectGroupingKey(expr)
+    }
+
+    // An OBJECT is hashed by its attribute values (SPARK-62162), but a MAP attribute has no
+    // equality, and the MAP normalization for grouping keys does not reach into OBJECTs.
+    def checkObjectGroupingKey(expr: Expression): Unit = {
+      if (expr.dataType.existsRecursively {
+        case o: SqlObjectType => o.existsRecursively(_.isInstanceOf[MapType])
+        case _ => false
+      }) {
+        failNotGroupable(expr)
       }
     }
 
+    def failNotGroupable(expr: Expression): Nothing =
+      expr.failAnalysis(
+        errorClass = "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+        messageParameters = Map(
+          "sqlExpr" -> toSQLExpr(expr),
+          "dataType" -> toSQLType(expr.dataType)))
+
     a.groupingExpressions.foreach(checkValidGroupingExprs)
+    // DISTINCT aggregate arguments are grouped by too.
+    a.aggregateExpressions.foreach(_.foreach {
+      case ae: AggregateExpression if ae.isDistinct =>
+        ae.aggregateFunction.children.foreach(checkObjectGroupingKey)
+      case _ =>
+    })
     a.aggregateExpressions.foreach(checkValidAggregateExpression)
   }
 

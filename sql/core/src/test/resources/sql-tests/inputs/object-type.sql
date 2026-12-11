@@ -221,6 +221,30 @@ SELECT id, row_number() OVER (PARTITION BY o ORDER BY id) FROM object_rows;
 SELECT greatest(object('a', 2), object('a', 1));
 DROP VIEW object_rows;
 
+-- GROUP BY and DISTINCT hash OBJECT attribute values in declared order (SPARK-62162).
+-- Rows (a, b): 1, 3 -> (1, 'x'); 2 -> (1, NULL); 4 -> (2, 'x'); 5, 6 -> NULL; 7 -> (NULL, 'x').
+CREATE TEMPORARY VIEW object_groups AS
+  SELECT id, IF(id IN (5, 6), NULL, object(
+    'a', CAST(CASE id WHEN 4 THEN 2 WHEN 7 THEN NULL ELSE 1 END AS INT),
+    'b', IF(id = 2, NULL, 'x'))) AS o
+  FROM range(1, 8);
+SELECT o, count(*), sum(id) FROM object_groups GROUP BY o ORDER BY o;
+SELECT o, id % 2 AS p, count(*) FROM object_groups GROUP BY o, id % 2 ORDER BY o, p;
+SELECT DISTINCT o FROM object_groups ORDER BY o;
+SELECT count(DISTINCT o) FROM object_groups;
+SELECT object('n', o) AS n, count(*) FROM object_groups GROUP BY 1 ORDER BY 1;
+SELECT o.a, count(*) FROM object_groups GROUP BY o ORDER BY o;
+SELECT DISTINCT object('d', d) FROM VALUES (0.0D), (-0.0D), (double('NaN')), (-double('NaN')) t(d);
+SELECT object(), count(*) FROM range(3) GROUP BY 1;
+SELECT DISTINCT object() FROM range(3);
+DROP VIEW object_groups;
+
+-- ASSERT ERROR: an OBJECT with a MAP attribute is not a grouping or DISTINCT key.
+SELECT count(*) FROM range(1) GROUP BY object('m', map('k', id));
+SELECT count(*) FROM range(1) GROUP BY object('n', object('m', map('k', id)));
+SELECT count(DISTINCT object('m', map('k', id))) FROM range(1);
+SELECT DISTINCT object('m', map('k', id)) FROM range(1);
+
 -- ASSERT ERROR: explicit CAST between distinct OBJECT types stays rejected.
 SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>);
 SELECT CAST(CAST(NULL AS OBJECT<a INT>) AS OBJECT<a BIGINT>);

@@ -1017,6 +1017,35 @@ class HashExpressionsSuite extends SparkFunSuite with ExpressionEvalHelper {
     }
   }
 
+  test("SPARK-62162: OBJECT values hash like STRUCT in interpreted and codegen paths") {
+    val obj = SqlObjectType(Array(
+      StructField("a", IntegerType),
+      StructField("b", StringType),
+      StructField("n", SqlObjectType(Array(StructField("x", DoubleType))))))
+    val struct = new StructType().add("a", IntegerType).add("b", StringType)
+      .add("n", new StructType().add("x", DoubleType))
+    val empty = SqlObjectType(Array.empty[StructField])
+    // checkEvaluation runs the interpreted and codegen paths and asserts both match the hash of
+    // the corresponding STRUCT value, including NULL attributes and NULL values.
+    def check(value: Row, objType: DataType, structType: DataType): Unit = {
+      val input = InternalRow(Literal.create(value, objType).value)
+      val ref = BoundReference(0, objType, nullable = true)
+      val structLit = Literal.create(value, structType)
+      checkEvaluation(Murmur3Hash(Seq(ref), 42), Murmur3Hash(Seq(structLit), 42).eval(), input)
+      checkEvaluation(XxHash64(Seq(ref), 42L), XxHash64(Seq(structLit), 42L).eval(), input)
+      checkEvaluation(HiveHash(Seq(ref)), HiveHash(Seq(structLit)).eval(), input)
+    }
+    Seq(Row(1, "x", Row(2.5)), Row(null, "x", Row(null)), Row(1, null, null), null)
+      .foreach(check(_, obj, struct))
+    Seq(Row(), null).foreach(check(_, empty, new StructType()))
+
+    // The attribute values decide the hash.
+    def hash(value: Row): Any = Murmur3Hash(Seq(Literal.create(value, obj)), 42).eval()
+    assert(hash(Row(1, "x", Row(2.5))) === hash(Row(1, "x", Row(2.5))))
+    assert(hash(Row(1, "x", Row(2.5))) !== hash(Row(2, "x", Row(2.5))))
+    assert(hash(Row(1, "x", Row(2.5))) !== hash(Row(1, "x", Row(3.5))))
+  }
+
   test("nanosecond timestamp hash matches expected golden values") {
     // The expected values are composed independently of the expression under test -- directly
     // from the primitive hashers (and the separate hashTimestamp for Hive) with an explicit

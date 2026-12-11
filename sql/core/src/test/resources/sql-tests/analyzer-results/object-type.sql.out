@@ -1507,6 +1507,208 @@ DropTempViewCommand object_rows, false
 
 
 -- !query
+CREATE TEMPORARY VIEW object_groups AS
+  SELECT id, IF(id IN (5, 6), NULL, object(
+    'a', CAST(CASE id WHEN 4 THEN 2 WHEN 7 THEN NULL ELSE 1 END AS INT),
+    'b', IF(id = 2, NULL, 'x'))) AS o
+  FROM range(1, 8)
+-- !query analysis
+CreateViewCommand `object_groups`, SELECT id, IF(id IN (5, 6), NULL, object(
+    'a', CAST(CASE id WHEN 4 THEN 2 WHEN 7 THEN NULL ELSE 1 END AS INT),
+    'b', IF(id = 2, NULL, 'x'))) AS o
+  FROM range(1, 8), false, false, LocalTempView, UNSUPPORTED, true
+   +- Project [id#xL, if (id#xL IN (cast(5 as bigint),cast(6 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(4 as bigint)) THEN 2 WHEN (id#xL = cast(7 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, if ((id#xL = cast(2 as bigint))) cast(null as string) else x) AS o#x]
+      +- Range (1, 8, step=1)
+
+
+-- !query
+SELECT o, count(*), sum(id) FROM object_groups GROUP BY o ORDER BY o
+-- !query analysis
+Sort [o#x ASC NULLS FIRST], true
++- Aggregate [o#x], [o#x, count(1) AS count(1)#xL, sum(id#xL) AS sum(id)#xL]
+   +- SubqueryAlias object_groups
+      +- View (`object_groups`, [id#xL, o#x])
+         +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+            +- Project [id#xL, if (id#xL IN (cast(5 as bigint),cast(6 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(4 as bigint)) THEN 2 WHEN (id#xL = cast(7 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, if ((id#xL = cast(2 as bigint))) cast(null as string) else x) AS o#x]
+               +- Range (1, 8, step=1)
+
+
+-- !query
+SELECT o, id % 2 AS p, count(*) FROM object_groups GROUP BY o, id % 2 ORDER BY o, p
+-- !query analysis
+Sort [o#x ASC NULLS FIRST, p#xL ASC NULLS FIRST], true
++- Aggregate [o#x, (id#xL % cast(2 as bigint))], [o#x, (id#xL % cast(2 as bigint)) AS p#xL, count(1) AS count(1)#xL]
+   +- SubqueryAlias object_groups
+      +- View (`object_groups`, [id#xL, o#x])
+         +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+            +- Project [id#xL, if (id#xL IN (cast(5 as bigint),cast(6 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(4 as bigint)) THEN 2 WHEN (id#xL = cast(7 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, if ((id#xL = cast(2 as bigint))) cast(null as string) else x) AS o#x]
+               +- Range (1, 8, step=1)
+
+
+-- !query
+SELECT DISTINCT o FROM object_groups ORDER BY o
+-- !query analysis
+Sort [o#x ASC NULLS FIRST], true
++- Distinct
+   +- Project [o#x]
+      +- SubqueryAlias object_groups
+         +- View (`object_groups`, [id#xL, o#x])
+            +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+               +- Project [id#xL, if (id#xL IN (cast(5 as bigint),cast(6 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(4 as bigint)) THEN 2 WHEN (id#xL = cast(7 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, if ((id#xL = cast(2 as bigint))) cast(null as string) else x) AS o#x]
+                  +- Range (1, 8, step=1)
+
+
+-- !query
+SELECT count(DISTINCT o) FROM object_groups
+-- !query analysis
+Aggregate [count(distinct o#x) AS count(DISTINCT o)#xL]
++- SubqueryAlias object_groups
+   +- View (`object_groups`, [id#xL, o#x])
+      +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+         +- Project [id#xL, if (id#xL IN (cast(5 as bigint),cast(6 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(4 as bigint)) THEN 2 WHEN (id#xL = cast(7 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, if ((id#xL = cast(2 as bigint))) cast(null as string) else x) AS o#x]
+            +- Range (1, 8, step=1)
+
+
+-- !query
+SELECT object('n', o) AS n, count(*) FROM object_groups GROUP BY 1 ORDER BY 1
+-- !query analysis
+Sort [n#x ASC NULLS FIRST], true
++- Aggregate [object(n, o#x)], [object(n, o#x) AS n#x, count(1) AS count(1)#xL]
+   +- SubqueryAlias object_groups
+      +- View (`object_groups`, [id#xL, o#x])
+         +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+            +- Project [id#xL, if (id#xL IN (cast(5 as bigint),cast(6 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(4 as bigint)) THEN 2 WHEN (id#xL = cast(7 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, if ((id#xL = cast(2 as bigint))) cast(null as string) else x) AS o#x]
+               +- Range (1, 8, step=1)
+
+
+-- !query
+SELECT o.a, count(*) FROM object_groups GROUP BY o ORDER BY o
+-- !query analysis
+Project [a#x, count(1)#xL]
++- Sort [o#x ASC NULLS FIRST], true
+   +- Aggregate [o#x], [o#x.a AS a#x, count(1) AS count(1)#xL, o#x]
+      +- SubqueryAlias object_groups
+         +- View (`object_groups`, [id#xL, o#x])
+            +- Project [cast(id#xL as bigint) AS id#xL, cast(o#x as object<a:int,b:string>) AS o#x]
+               +- Project [id#xL, if (id#xL IN (cast(5 as bigint),cast(6 as bigint))) cast(null as object<a:int,b:string>) else object(a, cast(CASE WHEN (id#xL = cast(4 as bigint)) THEN 2 WHEN (id#xL = cast(7 as bigint)) THEN cast(null as int) ELSE 1 END as int), b, if ((id#xL = cast(2 as bigint))) cast(null as string) else x) AS o#x]
+                  +- Range (1, 8, step=1)
+
+
+-- !query
+SELECT DISTINCT object('d', d) FROM VALUES (0.0D), (-0.0D), (double('NaN')), (-double('NaN')) t(d)
+-- !query analysis
+Distinct
++- Project [object(d, d#x) AS object(d, d)#x]
+   +- SubqueryAlias t
+      +- LocalRelation [d#x]
+
+
+-- !query
+SELECT object(), count(*) FROM range(3) GROUP BY 1
+-- !query analysis
+Aggregate [object()], [object() AS object()#x, count(1) AS count(1)#xL]
++- Range (0, 3, step=1)
+
+
+-- !query
+SELECT DISTINCT object() FROM range(3)
+-- !query analysis
+Distinct
++- Project [object() AS object()#x]
+   +- Range (0, 3, step=1)
+
+
+-- !query
+DROP VIEW object_groups
+-- !query analysis
+DropTempViewCommand object_groups, false
+
+
+-- !query
+SELECT count(*) FROM range(1) GROUP BY object('m', map('k', id))
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+  "sqlState" : "42822",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\"",
+    "sqlExpr" : "\"object(m, map(k, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 40,
+    "stopIndex" : 64,
+    "fragment" : "object('m', map('k', id))"
+  } ]
+}
+
+
+-- !query
+SELECT count(*) FROM range(1) GROUP BY object('n', object('m', map('k', id)))
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+  "sqlState" : "42822",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<n: OBJECT<m: MAP<STRING, BIGINT> NOT NULL> NOT NULL>\"",
+    "sqlExpr" : "\"object(n, object(m, map(k, id)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 40,
+    "stopIndex" : 77,
+    "fragment" : "object('n', object('m', map('k', id)))"
+  } ]
+}
+
+
+-- !query
+SELECT count(DISTINCT object('m', map('k', id))) FROM range(1)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+  "sqlState" : "42822",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\"",
+    "sqlExpr" : "\"object(m, map(k, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 23,
+    "stopIndex" : 47,
+    "fragment" : "object('m', map('k', id))"
+  } ]
+}
+
+
+-- !query
+SELECT DISTINCT object('m', map('k', id)) FROM range(1)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "UNSUPPORTED_FEATURE.SET_OPERATION_ON_MAP_TYPE",
+  "sqlState" : "0A000",
+  "messageParameters" : {
+    "colName" : "`object(m, map(k, id))`",
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 55,
+    "fragment" : "SELECT DISTINCT object('m', map('k', id)) FROM range(1)"
+  } ]
+}
+
+
+-- !query
 SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>)
 -- !query analysis
 org.apache.spark.sql.catalyst.ExtendedAnalysisException

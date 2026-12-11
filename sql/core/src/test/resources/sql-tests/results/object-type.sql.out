@@ -1706,6 +1706,212 @@ struct<>
 
 
 -- !query
+CREATE TEMPORARY VIEW object_groups AS
+  SELECT id, IF(id IN (5, 6), NULL, object(
+    'a', CAST(CASE id WHEN 4 THEN 2 WHEN 7 THEN NULL ELSE 1 END AS INT),
+    'b', IF(id = 2, NULL, 'x'))) AS o
+  FROM range(1, 8)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT o, count(*), sum(id) FROM object_groups GROUP BY o ORDER BY o
+-- !query schema
+struct<o:object<a:int,b:string>,count(1):bigint,sum(id):bigint>
+-- !query output
+NULL	2	11
+{"a":null,"b":"x"}	1	7
+{"a":1,"b":null}	1	2
+{"a":1,"b":"x"}	2	4
+{"a":2,"b":"x"}	1	4
+
+
+-- !query
+SELECT o, id % 2 AS p, count(*) FROM object_groups GROUP BY o, id % 2 ORDER BY o, p
+-- !query schema
+struct<o:object<a:int,b:string>,p:bigint,count(1):bigint>
+-- !query output
+NULL	0	1
+NULL	1	1
+{"a":null,"b":"x"}	1	1
+{"a":1,"b":null}	0	1
+{"a":1,"b":"x"}	1	2
+{"a":2,"b":"x"}	0	1
+
+
+-- !query
+SELECT DISTINCT o FROM object_groups ORDER BY o
+-- !query schema
+struct<o:object<a:int,b:string>>
+-- !query output
+NULL
+{"a":null,"b":"x"}
+{"a":1,"b":null}
+{"a":1,"b":"x"}
+{"a":2,"b":"x"}
+
+
+-- !query
+SELECT count(DISTINCT o) FROM object_groups
+-- !query schema
+struct<count(DISTINCT o):bigint>
+-- !query output
+4
+
+
+-- !query
+SELECT object('n', o) AS n, count(*) FROM object_groups GROUP BY 1 ORDER BY 1
+-- !query schema
+struct<n:object<n:object<a:int,b:string>>,count(1):bigint>
+-- !query output
+{"n":null}	2
+{"n":{"a":null,"b":"x"}}	1
+{"n":{"a":1,"b":null}}	1
+{"n":{"a":1,"b":"x"}}	2
+{"n":{"a":2,"b":"x"}}	1
+
+
+-- !query
+SELECT o.a, count(*) FROM object_groups GROUP BY o ORDER BY o
+-- !query schema
+struct<a:int,count(1):bigint>
+-- !query output
+NULL	2
+NULL	1
+1	1
+1	2
+2	1
+
+
+-- !query
+SELECT DISTINCT object('d', d) FROM VALUES (0.0D), (-0.0D), (double('NaN')), (-double('NaN')) t(d)
+-- !query schema
+struct<object(d, d):object<d:double>>
+-- !query output
+{"d":0.0}
+{"d":NaN}
+
+
+-- !query
+SELECT object(), count(*) FROM range(3) GROUP BY 1
+-- !query schema
+struct<object():object<>,count(1):bigint>
+-- !query output
+{}	3
+
+
+-- !query
+SELECT DISTINCT object() FROM range(3)
+-- !query schema
+struct<object():object<>>
+-- !query output
+{}
+
+
+-- !query
+DROP VIEW object_groups
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT count(*) FROM range(1) GROUP BY object('m', map('k', id))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+  "sqlState" : "42822",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\"",
+    "sqlExpr" : "\"object(m, map(k, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 40,
+    "stopIndex" : 64,
+    "fragment" : "object('m', map('k', id))"
+  } ]
+}
+
+
+-- !query
+SELECT count(*) FROM range(1) GROUP BY object('n', object('m', map('k', id)))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+  "sqlState" : "42822",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<n: OBJECT<m: MAP<STRING, BIGINT> NOT NULL> NOT NULL>\"",
+    "sqlExpr" : "\"object(n, object(m, map(k, id)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 40,
+    "stopIndex" : 77,
+    "fragment" : "object('n', object('m', map('k', id)))"
+  } ]
+}
+
+
+-- !query
+SELECT count(DISTINCT object('m', map('k', id))) FROM range(1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "GROUP_EXPRESSION_TYPE_IS_NOT_ORDERABLE",
+  "sqlState" : "42822",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\"",
+    "sqlExpr" : "\"object(m, map(k, id))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 23,
+    "stopIndex" : 47,
+    "fragment" : "object('m', map('k', id))"
+  } ]
+}
+
+
+-- !query
+SELECT DISTINCT object('m', map('k', id)) FROM range(1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "UNSUPPORTED_FEATURE.SET_OPERATION_ON_MAP_TYPE",
+  "sqlState" : "0A000",
+  "messageParameters" : {
+    "colName" : "`object(m, map(k, id))`",
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 55,
+    "fragment" : "SELECT DISTINCT object('m', map('k', id)) FROM range(1)"
+  } ]
+}
+
+
+-- !query
 SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>)
 -- !query schema
 struct<>

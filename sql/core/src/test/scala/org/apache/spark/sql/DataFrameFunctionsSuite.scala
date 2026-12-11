@@ -175,6 +175,37 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
+  test("SPARK-62162: GROUP BY and DISTINCT on OBJECT keys") {
+    for (codegen <- Seq("CODEGEN_ONLY", "NO_CODEGEN"); partitions <- Seq("1", "3")) {
+      withSQLConf(
+          SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+          SQLConf.CASE_SENSITIVE.key -> "false",
+          SQLConf.WHOLESTAGE_CODEGEN_ENABLED.key -> (codegen == "CODEGEN_ONLY").toString,
+          SQLConf.CODEGEN_FACTORY_MODE.key -> codegen,
+          SQLConf.SHUFFLE_PARTITIONS.key -> partitions) {
+        // (a, n.d): 0, 2, 4 -> (0, 1.0); 1 -> (1, 0.0); 3 -> (1, -0.0); 5 -> (NULL, 0.0);
+        // 6 -> NULL. -0.0 equals 0.0, so 1 and 3 share a group.
+        val rows = """
+          |SELECT id, IF(id = 6, NULL, object(
+          |  'a', IF(id = 5, NULL, CAST(id % 2 AS INT)),
+          |  'n', object('d', IF(id = 3, -0.0D, IF(id % 2 = 1, 0.0D, 1.0D))))) o
+          |FROM range(7)
+          |""".stripMargin
+        checkAnswer(sql(s"SELECT count(*), sum(id) FROM ($rows) GROUP BY o"),
+          Seq(Row(3L, 6L), Row(2L, 4L), Row(1L, 5L), Row(1L, 6L)))
+        checkAnswer(sql(s"SELECT count(*), sum(id) FROM ($rows) GROUP BY o, id < 3"),
+          Seq(Row(2L, 2L), Row(1L, 4L), Row(1L, 1L), Row(1L, 3L), Row(1L, 5L), Row(1L, 6L)))
+        checkAnswer(sql(s"SELECT count(*) FROM (SELECT DISTINCT o FROM ($rows))"), Row(4L))
+        checkAnswer(sql(s"SELECT count(DISTINCT o), count(DISTINCT o, id % 2) FROM ($rows)"),
+          Row(3L, 3L))
+        val df = sql(rows)
+        assert(df.select("o").distinct().count() == 4)
+        assert(df.dropDuplicates("o").count() == 4)
+        checkAnswer(sql("SELECT count(*) FROM range(3) GROUP BY object()"), Row(3L))
+      }
+    }
+  }
+
   test("SPARK-62161: OBJECT ordering predicates do not become join keys") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
