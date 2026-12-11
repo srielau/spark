@@ -316,15 +316,14 @@ object Cast extends QueryErrorsBase {
    * A tag to identify an internal OBJECT comparison coercion (SPARK-62160, SPARK-62161): a cast
    * the analyzer adds between OBJECTs with matching attribute names, in order, for the
    * comparison operators only. Unlike [[BY_TABLE_INSERTION]] it validates through
-   * `canCastForObjectEquality`, so user-facing CAST between OBJECT types stays rejected.
+   * `canCastForObjectEquality`.
    */
   val OBJECT_EQUALITY = TreeNodeTag[Unit]("object_equality")
 
   /**
    * Validation for the internal OBJECT equality coercion (SPARK-62160). Accepts only a cast
    * between OBJECTs whose attribute names match under the session resolver, in order, with
-   * castable corresponding attribute types. User-facing CAST between OBJECT types remains
-   * unsupported (SPARK-62168), so this is not part of `canCast`.
+   * castable corresponding attribute types. This is not part of `canCast`.
    */
   private def canCastForObjectEquality(from: DataType, to: DataType): Boolean =
     (from, to) match {
@@ -1150,6 +1149,10 @@ case class Cast(
       Cast.canCastForTableInsertion(child.dataType, dataType, canCastFn)
     } else if (containsTag(Cast.OBJECT_EQUALITY)) {
       Cast.canCastForObjectEquality(child.dataType, dataType)
+    } else if (!isTryCast &&
+        (containsTag(Cast.USER_SPECIFIED_CAST) || containsTag(Cast.RECOLORED_USER_CAST)) &&
+        child.dataType.isInstanceOf[SqlObjectType] && dataType.isInstanceOf[SqlObjectType]) {
+      Cast.canCastForObjectAssignment(child.dataType, dataType, canCastFn)
     } else {
       canCastFn(child.dataType, dataType)
     }
@@ -1961,8 +1964,7 @@ case class Cast(
           castArray(from.asInstanceOf[ArrayType].elementType, array.elementType)
         case map: MapType => castMap(from.asInstanceOf[MapType], map)
         case struct: StructType => castStruct(from.asInstanceOf[StructType], struct)
-        // OBJECT values are struct-shaped rows. Internal comparison and assignment coercions
-        // validate that the attributes match by name and order before evaluation.
+        // OBJECT values are struct-shaped rows. Validation matches attributes by name and order.
         case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
           castStruct(
             StructType(from.asInstanceOf[SqlObjectType].fields),
@@ -2099,8 +2101,7 @@ case class Cast(
       castArrayCode(from.asInstanceOf[ArrayType].elementType, array.elementType, ctx)
     case map: MapType => castMapCode(from.asInstanceOf[MapType], map, ctx)
     case struct: StructType => castStructCode(from.asInstanceOf[StructType], struct, ctx)
-    // OBJECT values are struct-shaped rows. Internal comparison and assignment coercions validate
-    // that the attributes match by name and order before evaluation.
+    // OBJECT values are struct-shaped rows. Validation matches attributes by name and order.
     case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
       castStructCode(
         StructType(from.asInstanceOf[SqlObjectType].fields),

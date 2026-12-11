@@ -290,9 +290,24 @@ ON l.o <=> r.o ORDER BY l.id, r.id;
 SELECT l.id FROM (SELECT id, object('m', map('k', id)) o FROM range(2)) l
 JOIN (SELECT id, object('m', map('k', id)) o FROM range(2)) r ON l.o = r.o;
 
--- ASSERT ERROR: explicit CAST between distinct OBJECT types stays rejected.
-SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>);
-SELECT CAST(CAST(NULL AS OBJECT<a INT>) AS OBJECT<a BIGINT>);
+-- Explicit OBJECT casts match names in order and cast values with ordinary explicit rules.
+SELECT CAST(object('a', '1', 'b', 2) AS OBJECT<a INT, b BIGINT>);
+SELECT CAST(object('n', object('x', '3')) AS OBJECT<n OBJECT<x INT>>);
+SELECT CAST(object('a', CAST(NULL AS STRING)) AS OBJECT<a INT>);
+SELECT CAST(CAST(NULL AS OBJECT<a STRING>) AS OBJECT<a INT>);
+SELECT CAST(object('A', '1') AS OBJECT<a INT>);
+
+-- ASSERT ERROR: reordered, renamed, degree-mismatched, incompatible, and STRUCT/OBJECT casts.
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<b INT, a INT>);
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT>);
+SELECT CAST(object('a', '1') AS OBJECT<a INT, b INT>);
+SELECT CAST(object('a', array(1)) AS OBJECT<a INT>);
+SELECT CAST(object('a', 1) AS STRUCT<a: INT>);
+SELECT CAST(named_struct('a', 1) AS OBJECT<a INT>);
+
+SET spark.sql.caseSensitive=true;
+SELECT CAST(object('A', '1') AS OBJECT<a INT>);
+SET spark.sql.caseSensitive=false;
 
 -- Declared function returns use name-checked positional OBJECT assignment.
 SET spark.sql.caseSensitive=false;

@@ -1098,7 +1098,7 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       .checkInputDataTypes().asInstanceOf[DataTypeMismatch].errorSubClass ==
       "INVALID_ORDERING_TYPE")
 
-    // Explicit CAST between distinct OBJECT types stays rejected (SPARK-62168 owns it).
+    // Untagged internal casts between distinct OBJECT types stay rejected.
     assert(Cast(lit(objectInt, Row(1)), objectRenamed).checkInputDataTypes().isFailure)
 
     // Regression: STRUCT equality stays positional and name-insensitive.
@@ -1204,6 +1204,70 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     cast.setTagValue(Cast.OBJECT_EQUALITY, ())
     assert(cast.checkInputDataTypes().isSuccess)
     checkEvaluation(cast, Row(Row(1L)), InternalRow(InternalRow(InternalRow(1))))
+  }
+
+  test("SPARK-62168: explicit OBJECT cast matches attributes by name and order") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def explicitCast(input: Expression, to: DataType, ansiEnabled: Boolean = false): Cast = {
+      val cast = Cast(input, to, ansiEnabled)
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      cast
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val fromInner = objectType(StructField("x", StringType))
+      val toInner = objectType(StructField("x", IntegerType))
+      val from = objectType(
+        StructField("a", StringType),
+        StructField("n", fromInner))
+      val to = objectType(
+        StructField("a", IntegerType),
+        StructField("n", toInner))
+      val input = BoundReference(0, from, nullable = true)
+
+      Seq(false, true).foreach { ansiEnabled =>
+        val cast = explicitCast(input, to, ansiEnabled)
+        assert(cast.checkInputDataTypes().isSuccess)
+        checkEvaluation(cast, Row(1, Row(2)),
+          InternalRow(InternalRow(UTF8String.fromString("1"),
+            InternalRow(UTF8String.fromString("2")))))
+        checkEvaluation(cast, Row(null, Row(null)),
+          InternalRow(InternalRow(null, InternalRow(null))))
+        checkEvaluation(cast, null, InternalRow(null))
+      }
+
+      val two = objectType(StructField("a", StringType), StructField("b", StringType))
+      val reordered = objectType(StructField("b", IntegerType), StructField("a", IntegerType))
+      val renamed = objectType(StructField("a", IntegerType), StructField("c", IntegerType))
+      val degree = objectType(StructField("a", IntegerType))
+      val incompatible = objectType(
+        StructField("a", IntegerType),
+        StructField("b", ArrayType(IntegerType)))
+      val twoInput = Literal.create(Row("1", "2"), two)
+
+      Seq(reordered, renamed, degree, incompatible).foreach { target =>
+        assert(explicitCast(twoInput, target).checkInputDataTypes().isFailure)
+      }
+      assert(explicitCast(twoInput, StructType(two.fields)).checkInputDataTypes().isFailure)
+      assert(explicitCast(Literal.create(Row("1", "2"), StructType(two.fields)), two)
+        .checkInputDataTypes().isFailure)
+
+      val assignment = Cast(Literal.create(Row("1"), objectType(StructField("a", StringType))),
+        objectType(StructField("b", IntegerType)), ansiEnabled = true)
+      assignment.setTagValue(Cast.BY_TABLE_INSERTION, ())
+      assignment.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+      assert(assignment.checkInputDataTypes().isFailure)
+
+      val upper = objectType(StructField("A", StringType))
+      val lower = objectType(StructField("a", IntegerType))
+      val caseInput = Literal.create(Row("1"), upper)
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        assert(explicitCast(caseInput, lower).checkInputDataTypes().isSuccess)
+      }
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        assert(explicitCast(caseInput, lower).checkInputDataTypes().isFailure)
+      }
+    }
   }
 
   test("SPARK-62160: OBJECT casts report time zone dependence") {
