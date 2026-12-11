@@ -34,7 +34,7 @@ import org.apache.spark.sql.catalyst.util.DateTimeTestUtils.{withDefaultTimeZone
 import org.apache.spark.sql.classic.Dataset
 import org.apache.spark.sql.errors.QueryCompilationErrors
 import org.apache.spark.sql.execution.{FileSourceScanExec, WholeStageCodegenExec}
-import org.apache.spark.sql.execution.joins.{BroadcastNestedLoopJoinExec, CartesianProductExec}
+import org.apache.spark.sql.execution.joins.{BroadcastHashJoinExec, BroadcastNestedLoopJoinExec, CartesianProductExec, ShuffledHashJoinExec, SortMergeJoinExec}
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.test.SharedSparkSession
@@ -206,27 +206,26 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
-  test("SPARK-62161: OBJECT ordering predicates do not become join keys") {
+  test("SPARK-62161: OBJECT ordering predicates stay residual join conditions") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
         SQLConf.CROSS_JOINS_ENABLED.key -> "true",
         SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
         SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false") {
       val df = sql("""
-        |SELECT l.id, r.id FROM
+        |SELECT /*+ SHUFFLE_HASH(r) */ l.id, r.id FROM
         |  (SELECT id, object('a', id) o FROM range(2)) l
         |JOIN
         |  (SELECT id, object('a', id) o FROM range(2)) r
         |ON l.o = r.o AND l.o <= r.o
         |""".stripMargin)
       checkAnswer(df, Seq(Row(0L, 0L), Row(1L, 1L)))
-      assert(df.queryExecution.executedPlan.collect {
-        case c: CartesianProductExec => c
-      }.nonEmpty)
+      val joins = df.queryExecution.executedPlan.collect { case j: ShuffledHashJoinExec => j }
+      assert(joins.size == 1 && joins.head.condition.nonEmpty)
     }
   }
 
-  test("SPARK-62160: OBJECT joins use residual equality") {
+  test("SPARK-62163: OBJECT equi-joins preserve equality semantics") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
         SQLConf.ANSI_ENABLED.key -> "true",
@@ -237,7 +236,7 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
         SQLConf.NULL_AWARE_ANTI_JOIN_BROADCAST_THRESHOLD.key -> "-1") {
       Seq("=", "<=>").foreach { op =>
         val df = sql(s"""
-          |SELECT l.id, r.id FROM
+          |SELECT /*+ SHUFFLE_HASH(r) */ l.id, r.id FROM
           |  (SELECT id, object('f', IF(id = 0, CAST('-0.0' AS DOUBLE), 1D)) o
           |   FROM range(1)) l
           |JOIN
@@ -246,7 +245,7 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
           |""".stripMargin)
         checkAnswer(df, Row(0L, 0L))
         assert(df.queryExecution.executedPlan.collect {
-          case c: CartesianProductExec => c
+          case j: ShuffledHashJoinExec => j
         }.nonEmpty)
       }
       val nullSafe = sql("""
@@ -276,6 +275,95 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
       assert(anti.queryExecution.executedPlan.collect {
         case b: BroadcastNestedLoopJoinExec => b
       }.nonEmpty)
+    }
+  }
+
+  test("SPARK-62163: OBJECT hash joins match nested floating point and null keys") {
+    val nan1 = java.lang.Double.longBitsToDouble(0x7ff8000000000001L)
+    val nan2 = java.lang.Double.longBitsToDouble(0x7ff8000000000002L)
+    for (codegen <- Seq("CODEGEN_ONLY", "NO_CODEGEN"); broadcastJoin <- Seq(true, false)) {
+      withSQLConf(
+          SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+          SQLConf.ANSI_ENABLED.key -> "true",
+          SQLConf.CASE_SENSITIVE.key -> "false",
+          SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false",
+          SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
+          SQLConf.SHUFFLE_PARTITIONS.key -> "2",
+          SQLConf.WHOLESTAGE_CODEGEN_ENABLED.key -> (codegen == "CODEGEN_ONLY").toString,
+          SQLConf.CODEGEN_FACTORY_MODE.key -> codegen) {
+        val input = Seq(
+          (0, Some(-0.0d)), (1, Some(0.0d)), (2, Some(nan1)), (3, Some(nan2)),
+          (4, Some(2.0d)), (5, None), (6, Some(1.0d))).toDF("id", "v")
+        val rows = input.selectExpr("id", "IF(id = 6, NULL, object('n', object('x', v))) AS o")
+        val l = rows.as("l")
+        val rawRight = rows.as("r")
+        val r = if (broadcastJoin) broadcast(rawRight) else rawRight.hint("shuffle_hash")
+        val expected = Seq(
+          Row(0, 0), Row(0, 1), Row(1, 0), Row(1, 1),
+          Row(2, 2), Row(2, 3), Row(3, 2), Row(3, 3), Row(4, 4), Row(5, 5))
+        for (nullSafe <- Seq(false, true)) {
+          val condition = if (nullSafe) {
+            col("l.o").eqNullSafe(col("r.o"))
+          } else {
+            col("l.o") === col("r.o")
+          }
+          val joined = l.join(r, condition).select(col("l.id"), col("r.id"))
+          checkAnswer(joined, if (nullSafe) expected :+ Row(6, 6) else expected)
+          val plan = joined.queryExecution.executedPlan
+          if (broadcastJoin) {
+            assert(plan.collect { case j: BroadcastHashJoinExec => j }.nonEmpty)
+          } else {
+            assert(plan.collect { case j: ShuffledHashJoinExec => j }.nonEmpty)
+          }
+          assert(plan.collect { case j: SortMergeJoinExec => j }.isEmpty)
+          assert(plan.collect { case j: BroadcastNestedLoopJoinExec => j }.isEmpty)
+          assert(plan.collect { case j: CartesianProductExec => j }.isEmpty)
+          val stages = plan.collect { case w: WholeStageCodegenExec => w }
+          if (codegen == "CODEGEN_ONLY") {
+            assert(stages.exists(_.child.collect {
+              case _: BroadcastHashJoinExec | _: ShuffledHashJoinExec => true
+            }.nonEmpty))
+          } else {
+            assert(stages.isEmpty)
+          }
+        }
+
+        val empty = spark.range(3).selectExpr(
+          "id", "IF(id = 2, CAST(NULL AS OBJECT<>), object()) AS o")
+        val el = empty.as("l")
+        val er = if (broadcastJoin) broadcast(empty.as("r")) else empty.as("r").hint("shuffle_hash")
+        val emptyExpected = Seq(Row(0L, 0L), Row(0L, 1L), Row(1L, 0L), Row(1L, 1L))
+        for (nullSafe <- Seq(false, true)) {
+          val condition = if (nullSafe) {
+            col("l.o").eqNullSafe(col("r.o"))
+          } else {
+            col("l.o") === col("r.o")
+          }
+          val joined = el.join(er, condition).select(col("l.id"), col("r.id"))
+          checkAnswer(joined, if (nullSafe) emptyExpected :+ Row(2L, 2L) else emptyExpected)
+        }
+      }
+    }
+  }
+
+  test("SPARK-62163: unsupported OBJECT joins and later features remain rejected") {
+    withSQLConf(
+        SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.ANSI_ENABLED.key -> "true") {
+      for (op <- Seq("=", "<=>")) {
+        intercept[AnalysisException] {
+          sql(s"""
+            |SELECT * FROM (SELECT object('m', map('k', id)) o FROM range(2)) l
+            |JOIN (SELECT object('m', map('k', id)) o FROM range(2)) r ON l.o $op r.o
+            |""".stripMargin)
+        }
+      }
+      for (query <- Seq(
+          "SELECT min(object('a', id)) FROM range(2)",
+          "SELECT max(object('a', id)) FROM range(2)",
+          "SELECT count(*) OVER (PARTITION BY object('a', id)) FROM range(2)")) {
+        intercept[AnalysisException] { sql(query) }
+      }
     }
   }
 

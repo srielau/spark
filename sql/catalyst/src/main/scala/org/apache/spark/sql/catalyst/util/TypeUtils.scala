@@ -60,7 +60,8 @@ object TypeUtils extends QueryErrorsBase {
    * Like [[RowOrdering.isOrderable]], but also accepts an OBJECT whose attributes are orderable,
    * recursively through nested OBJECTs; such values compare lexicographically like STRUCT
    * fields. Only comparison predicates, sort keys, and `sort_array` use this (SPARK-62161), so
-   * every other ordering consumer (min/max, join keys, PARTITION BY, ...) keeps rejecting OBJECT.
+   * every other ordering consumer (min/max, sort-merge joins, PARTITION BY, ...) keeps rejecting
+   * OBJECT.
    */
   def isOrderableOrObject(dt: DataType): Boolean = dt match {
     case o: SqlObjectType => o.fields.forall(f => isOrderableOrObject(f.dataType))

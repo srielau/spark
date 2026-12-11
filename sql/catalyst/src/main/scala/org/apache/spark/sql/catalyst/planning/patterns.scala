@@ -226,8 +226,6 @@ object ExtractEquiJoinKeys extends Logging with PredicateHelper {
         case _ => splitMovable(predicates, Nil)._2
       }
       val joinKeys = predicates.filterNot(notMovable.contains).flatMap {
-        case Equality(l, r) if (l.resolved && l.dataType.isInstanceOf[SqlObjectType]) ||
-            (r.resolved && r.dataType.isInstanceOf[SqlObjectType]) => None
         case EqualTo(l, r) if l.references.isEmpty || r.references.isEmpty => None
         case EqualTo(l, r) if canEvaluate(l, left) && canEvaluate(r, right) => Some((l, r))
         case EqualTo(l, r) if canEvaluate(l, right) && canEvaluate(r, left) => Some((r, l))
@@ -248,8 +246,6 @@ object ExtractEquiJoinKeys extends Logging with PredicateHelper {
       }
       val (predicatesOfJoinKeys, otherPredicates) = predicates.partition {
         case p if notMovable.contains(p) => false
-        case Equality(l, r) if (l.resolved && l.dataType.isInstanceOf[SqlObjectType]) ||
-            (r.resolved && r.dataType.isInstanceOf[SqlObjectType]) => false
         case EqualTo(l, r) if l.references.isEmpty || r.references.isEmpty => false
         case Equality(l, r) =>
           canEvaluate(l, left) && canEvaluate(r, right) ||

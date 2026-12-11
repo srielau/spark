@@ -17,6 +17,18 @@ FROM STREAM(streaming_sql_object_constructor_source);
 REFRESH FLOW streaming_sql_object_constructor_flow;
 SELECT * FROM streaming_sql_object_constructor_sink ORDER BY id;
 
+-- Streaming joins can use constructed OBJECT keys.
+DROP TABLE IF EXISTS streaming_sql_object_join_sink;
+CREATE TABLE streaming_sql_object_join_sink (id INT, matched INT) USING parquet;
+CREATE FLOW streaming_sql_object_join_flow AS
+INSERT INTO streaming_sql_object_join_sink BY NAME
+SELECT s.id, t.id AS matched
+FROM STREAM(streaming_sql_object_constructor_source) s
+JOIN streaming_sql_object_constructor_source t ON object('a', s.id) = object('a', t.id);
+REFRESH FLOW streaming_sql_object_join_flow;
+SELECT * FROM streaming_sql_object_join_sink ORDER BY id;
+DROP TABLE streaming_sql_object_join_sink;
+
 DROP TABLE streaming_sql_object_constructor_source;
 DROP TABLE streaming_sql_object_constructor_sink;
 

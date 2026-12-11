@@ -42,6 +42,16 @@ import org.apache.spark.unsafe.types.{BinaryView, CalendarInterval, TimestampNan
 
 class LiteralExpressionSuite extends SparkFunSuite with ExpressionEvalHelper {
 
+  test("SPARK-62163: OBJECT default literals retain nested types") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val inner = SqlObjectType(Array(StructField("x", IntegerType)))
+      val outer = SqlObjectType(Array(StructField("n", inner)))
+      assert(Literal.default(outer).dataType == outer)
+      checkEvaluation(Literal.default(outer), Row(Row(0)))
+      checkEvaluation(Literal.default(SqlObjectType(Array.empty[StructField])), Row.empty)
+    }
+  }
+
   test("null") {
     checkEvaluation(Literal.create(null, BooleanType), null)
     checkEvaluation(Literal.create(null, ByteType), null)

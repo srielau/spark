@@ -245,6 +245,22 @@ SELECT count(*) FROM range(1) GROUP BY object('n', object('m', map('k', id)));
 SELECT count(DISTINCT object('m', map('k', id))) FROM range(1);
 SELECT DISTINCT object('m', map('k', id)) FROM range(1);
 
+-- Equi-join on non-foldable OBJECT values, including null attributes and null OBJECTs.
+SELECT /*+ BROADCAST(r) */ l.id, r.id FROM
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) l
+JOIN
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) r
+ON l.o = r.o ORDER BY l.id, r.id;
+SELECT /*+ SHUFFLE_HASH(r) */ l.id, r.id FROM
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) l
+JOIN
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) r
+ON l.o <=> r.o ORDER BY l.id, r.id;
+
+-- ASSERT ERROR: MAP attributes have no equality and cannot be join keys.
+SELECT l.id FROM (SELECT id, object('m', map('k', id)) o FROM range(2)) l
+JOIN (SELECT id, object('m', map('k', id)) o FROM range(2)) r ON l.o = r.o;
+
 -- ASSERT ERROR: explicit CAST between distinct OBJECT types stays rejected.
 SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>);
 SELECT CAST(CAST(NULL AS OBJECT<a INT>) AS OBJECT<a BIGINT>);

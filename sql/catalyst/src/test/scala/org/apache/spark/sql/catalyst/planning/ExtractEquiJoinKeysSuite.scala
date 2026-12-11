@@ -82,7 +82,7 @@ class ExtractEquiJoinKeysSuite extends SparkFunSuite with SQLConfHelper {
       ((Seq(CollationKey(c)), Seq(CollationKey(t)), Some(throwing))))
   }
 
-  test("SPARK-62160: OBJECT equalities remain residual join predicates") {
+  test("SPARK-62163: OBJECT equi-join keys and independent join gates") {
     val dt = SqlObjectType(Array(StructField("x", IntegerType)))
     val l = AttributeReference("l", dt)()
     val r = AttributeReference("r", dt)()
@@ -90,12 +90,24 @@ class ExtractEquiJoinKeysSuite extends SparkFunSuite with SQLConfHelper {
     val rightWithObject = LocalRelation(z, r)
     for (equality <- Seq(EqualTo(l, r), EqualNullSafe(l, r))) {
       val only = leftWithObject.join(rightWithObject, Inner, Some(equality)).asInstanceOf[Join]
-      assert(ExtractEquiJoinKeys.unapply(only).isEmpty)
-      assert(ExtractAllEquiJoinKeys.unapply(only).isEmpty)
+      val extracted = ExtractEquiJoinKeys.unapply(only).get
+      val allExtracted = ExtractAllEquiJoinKeys.unapply(only).get
+      val expectedLeft = equality match {
+        case _: EqualTo => Seq(l)
+        case _ => Seq(Coalesce(Seq(l, Literal.default(dt))), IsNull(l))
+      }
+      val expectedRight = equality match {
+        case _: EqualTo => Seq(r)
+        case _ => Seq(Coalesce(Seq(r, Literal.default(dt))), IsNull(r))
+      }
+      assert(extracted._2 === expectedLeft)
+      assert(extracted._3 === expectedRight)
+      assert(extracted._4.isEmpty)
+      assert(allExtracted._4.isEmpty)
       val mixed = leftWithObject.join(rightWithObject, Inner, Some(a === z && equality))
         .asInstanceOf[Join]
-      assert(keysOf(mixed) === ((Seq(a), Seq(z), Some(equality))))
-      assert(ExtractAllEquiJoinKeys.unapply(mixed).get._4.contains(equality))
+      assert(keysOf(mixed)._3.isEmpty)
+      assert(ExtractAllEquiJoinKeys.unapply(mixed).get._4.isEmpty)
       assert(AsOfJoin.extractEquiJoinKeys(equality, leftWithObject, rightWithObject) ===
         ((Seq.empty, Seq.empty, Some(equality))))
       assert(AsOfJoin.extractEquiJoinKeys(a === z && equality, leftWithObject, rightWithObject) ===

@@ -1912,6 +1912,58 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SELECT /*+ BROADCAST(r) */ l.id, r.id FROM
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) l
+JOIN
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) r
+ON l.o = r.o ORDER BY l.id, r.id
+-- !query schema
+struct<id:bigint,id:bigint>
+-- !query output
+0	0
+1	1
+
+
+-- !query
+SELECT /*+ SHUFFLE_HASH(r) */ l.id, r.id FROM
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) l
+JOIN
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) r
+ON l.o <=> r.o ORDER BY l.id, r.id
+-- !query schema
+struct<id:bigint,id:bigint>
+-- !query output
+0	0
+1	1
+2	2
+
+
+-- !query
+SELECT l.id FROM (SELECT id, object('m', map('k', id)) o FROM range(2)) l
+JOIN (SELECT id, object('m', map('k', id)) o FROM range(2)) r ON l.o = r.o
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\"",
+    "functionName" : "`=`",
+    "sqlExpr" : "\"(o = o)\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 140,
+    "stopIndex" : 148,
+    "fragment" : "l.o = r.o"
+  } ]
+}
+
+
+-- !query
 SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>)
 -- !query schema
 struct<>

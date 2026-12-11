@@ -1709,6 +1709,67 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SELECT /*+ BROADCAST(r) */ l.id, r.id FROM
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) l
+JOIN
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) r
+ON l.o = r.o ORDER BY l.id, r.id
+-- !query analysis
+Sort [id#xL ASC NULLS FIRST, id#xL ASC NULLS FIRST], true
++- Project [id#xL, id#xL]
+   +- Join Inner, (o#x = o#x)
+      :- SubqueryAlias l
+      :  +- Project [id#xL, if ((id#xL = cast(2 as bigint))) cast(null as object<a:bigint>) else object(a, if ((id#xL = cast(1 as bigint))) cast(null as bigint) else id#xL) AS o#x]
+      :     +- Range (0, 3, step=1)
+      +- ResolvedHint (strategy=broadcast)
+         +- SubqueryAlias r
+            +- Project [id#xL, if ((id#xL = cast(2 as bigint))) cast(null as object<a:bigint>) else object(a, if ((id#xL = cast(1 as bigint))) cast(null as bigint) else id#xL) AS o#x]
+               +- Range (0, 3, step=1)
+
+
+-- !query
+SELECT /*+ SHUFFLE_HASH(r) */ l.id, r.id FROM
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) l
+JOIN
+  (SELECT id, IF(id = 2, NULL, object('a', IF(id = 1, NULL, id))) o FROM range(3)) r
+ON l.o <=> r.o ORDER BY l.id, r.id
+-- !query analysis
+Sort [id#xL ASC NULLS FIRST, id#xL ASC NULLS FIRST], true
++- Project [id#xL, id#xL]
+   +- Join Inner, (o#x <=> o#x)
+      :- SubqueryAlias l
+      :  +- Project [id#xL, if ((id#xL = cast(2 as bigint))) cast(null as object<a:bigint>) else object(a, if ((id#xL = cast(1 as bigint))) cast(null as bigint) else id#xL) AS o#x]
+      :     +- Range (0, 3, step=1)
+      +- ResolvedHint (strategy=shuffle_hash)
+         +- SubqueryAlias r
+            +- Project [id#xL, if ((id#xL = cast(2 as bigint))) cast(null as object<a:bigint>) else object(a, if ((id#xL = cast(1 as bigint))) cast(null as bigint) else id#xL) AS o#x]
+               +- Range (0, 3, step=1)
+
+
+-- !query
+SELECT l.id FROM (SELECT id, object('m', map('k', id)) o FROM range(2)) l
+JOIN (SELECT id, object('m', map('k', id)) o FROM range(2)) r ON l.o = r.o
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.INVALID_ORDERING_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "\"OBJECT<m: MAP<STRING, BIGINT> NOT NULL>\"",
+    "functionName" : "`=`",
+    "sqlExpr" : "\"(o = o)\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 140,
+    "stopIndex" : 148,
+    "fragment" : "l.o = r.o"
+  } ]
+}
+
+
+-- !query
 SELECT CAST(object('a', 1) AS OBJECT<a BIGINT>)
 -- !query analysis
 org.apache.spark.sql.catalyst.ExtendedAnalysisException
