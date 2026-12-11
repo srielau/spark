@@ -181,6 +181,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
         defaultValueFillMode,
         enforceFullOutput = true,
         ansiStoreAssignmentCastCheck,
+        objectAssignment = true,
         readGenerationExpr)
     } else {
       if (expected.size > query.output.size && !fillDefaultValue) {
@@ -191,6 +192,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
         tableName, query.output, expected, conf, errors += _,
         fillDefaultValue = fillDefaultValue,
         ansiStoreAssignmentCastCheck = ansiStoreAssignmentCastCheck,
+        objectAssignment = true,
         readGenerationExpr = readGenerationExpr)
     }
 
@@ -224,6 +226,35 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       colPath: Seq[String],
       defaultValueFillMode: DefaultValueFillMode.Value,
       ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck): Expression = {
+    resolveAssignment(
+      tableName, value, col, conf, addError, colPath, defaultValueFillMode,
+      ansiStoreAssignmentCastCheck, objectAssignment = false)
+  }
+
+  private[analysis] def resolveInsert(
+      tableName: String,
+      value: Expression,
+      col: Attribute,
+      conf: SQLConf,
+      addError: String => Unit,
+      colPath: Seq[String],
+      defaultValueFillMode: DefaultValueFillMode.Value,
+      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck): Expression = {
+    resolveAssignment(
+      tableName, value, col, conf, addError, colPath, defaultValueFillMode,
+      ansiStoreAssignmentCastCheck, objectAssignment = true)
+  }
+
+  private def resolveAssignment(
+      tableName: String,
+      value: Expression,
+      col: Attribute,
+      conf: SQLConf,
+      addError: String => Unit,
+      colPath: Seq[String],
+      defaultValueFillMode: DefaultValueFillMode.Value,
+      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean): Expression = {
 
     val fillChildDefaultValue = defaultValueFillMode == RECURSE
     (value.dataType, col.dataType) match {
@@ -241,21 +272,25 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       case (valueType: StructType, colType: StructType) =>
         val resolvedValue = resolveStructType(
           tableName, value, valueType, col, colType, byName = true, conf, addError, colPath,
-          fillChildDefaultValue, enforceFullOutput = false, ansiStoreAssignmentCastCheck)
+          fillChildDefaultValue, enforceFullOutput = false, ansiStoreAssignmentCastCheck,
+          objectAssignment)
         resolvedValue.getOrElse(value)
       case (valueType: ArrayType, colType: ArrayType) =>
         val resolvedValue = resolveArrayType(
           tableName, value, valueType, col, colType, byName = true, conf, addError, colPath,
-          fillChildDefaultValue, enforceFullOutput = false, ansiStoreAssignmentCastCheck)
+          fillChildDefaultValue, enforceFullOutput = false, ansiStoreAssignmentCastCheck,
+          objectAssignment)
         resolvedValue.getOrElse(value)
       case (valueType: MapType, colType: MapType) =>
         val resolvedValue = resolveMapType(
           tableName, value, valueType, col, colType, byName = true, conf, addError, colPath,
-          fillChildDefaultValue, enforceFullOutput = false, ansiStoreAssignmentCastCheck)
+          fillChildDefaultValue, enforceFullOutput = false, ansiStoreAssignmentCastCheck,
+          objectAssignment)
         resolvedValue.getOrElse(value)
       case _ =>
         checkUpdate(
-          tableName, value, col, conf, addError, colPath, ansiStoreAssignmentCastCheck)
+          tableName, value, col, conf, addError, colPath, ansiStoreAssignmentCastCheck,
+          objectAssignment)
     }
   }
 
@@ -266,7 +301,8 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       conf: SQLConf,
       addError: String => Unit,
       colPath: Seq[String],
-      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck): Expression = {
+      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean): Expression = {
 
     val attrTypeHasCharVarchar = CharVarcharUtils.hasCharVarchar(attr.dataType)
     val attrTypeWithoutCharVarchar = if (attrTypeHasCharVarchar) {
@@ -283,7 +319,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       val nullCheckedValue = checkNullability(value, attr, conf, colPath)
       val casted = cast(
         nullCheckedValue, attrTypeWithoutCharVarchar, conf, colPath.quoted,
-        objectAssignment = false)
+        objectAssignment)
       val exprWithStrLenCheck = if (!attrTypeHasCharVarchar ||
           !CharVarcharUtils.shouldApplyWriteSideLengthCheck(conf)) {
         casted
@@ -414,6 +450,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
     }
   }
 
+  // scalastyle:off argcount
   private def reorderColumnsByName(
       tableName: String,
       inputCols: Seq[NamedExpression],
@@ -424,6 +461,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       defaultValueFillMode: DefaultValueFillMode.Value,
       enforceFullOutput: Boolean = false,
       ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean,
       readGenerationExpr: Attribute => Option[() => Expression] = readGenerationExpression
   ): (Seq[NamedExpression], Set[String]) = {
     // Names of generated columns that were auto-filled (not provided by the user). Only populated
@@ -475,21 +513,21 @@ object TableOutputResolver extends SQLConfHelper with Logging {
             resolveStructType(
               tableName, matchedCol, matchedType, actualExpectedCol, expectedType,
               byName = true, conf, addError, newColPath, childFillDefaultValue, enforceFullOutput,
-              ansiStoreAssignmentCastCheck)
+              ansiStoreAssignmentCastCheck, objectAssignment)
           case (matchedType: ArrayType, expectedType: ArrayType) =>
             resolveArrayType(
               tableName, matchedCol, matchedType, actualExpectedCol, expectedType,
               byName = true, conf, addError, newColPath, childFillDefaultValue, enforceFullOutput,
-              ansiStoreAssignmentCastCheck)
+              ansiStoreAssignmentCastCheck, objectAssignment)
           case (matchedType: MapType, expectedType: MapType) =>
             resolveMapType(
               tableName, matchedCol, matchedType, actualExpectedCol, expectedType,
               byName = true, conf, addError, newColPath, childFillDefaultValue, enforceFullOutput,
-              ansiStoreAssignmentCastCheck)
+              ansiStoreAssignmentCastCheck, objectAssignment)
           case _ =>
             checkField(
               tableName, actualExpectedCol, matchedCol, byName = true, conf, addError, newColPath,
-              ansiStoreAssignmentCastCheck)
+              ansiStoreAssignmentCastCheck, objectAssignment)
         }
       }
     }
@@ -528,6 +566,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       colPath: Seq[String] = Nil,
       fillDefaultValue: Boolean = false,
       ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean,
       readGenerationExpr: Attribute => Option[() => Expression] = readGenerationExpression
   ): (Seq[NamedExpression], Set[String]) = {
     // Names of generated columns that were auto-filled (not provided by the user). Only populated
@@ -570,20 +609,20 @@ object TableOutputResolver extends SQLConfHelper with Logging {
           resolveStructType(
             tableName, inputCol, inputType, expectedCol, expectedType,
             byName = false, conf, addError, newColPath, fillDefaultValue, enforceFullOutput = true,
-            ansiStoreAssignmentCastCheck)
+            ansiStoreAssignmentCastCheck, objectAssignment)
         case (inputType: ArrayType, expectedType: ArrayType) =>
           resolveArrayType(
             tableName, inputCol, inputType, expectedCol, expectedType,
             byName = false, conf, addError, newColPath, fillDefaultValue, enforceFullOutput = true,
-            ansiStoreAssignmentCastCheck)
+            ansiStoreAssignmentCastCheck, objectAssignment)
         case (inputType: MapType, expectedType: MapType) =>
           resolveMapType(
             tableName, inputCol, inputType, expectedCol, expectedType,
             byName = false, conf, addError, newColPath, fillDefaultValue, enforceFullOutput = true,
-            ansiStoreAssignmentCastCheck)
+            ansiStoreAssignmentCastCheck, objectAssignment)
         case _ =>
           checkField(tableName, expectedCol, inputCol, byName = false, conf, addError, newColPath,
-            ansiStoreAssignmentCastCheck)
+            ansiStoreAssignmentCastCheck, objectAssignment)
       }
     }
 
@@ -633,6 +672,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
     }
     (result, autoFilledGenCols.toSet)
   }
+  // scalastyle:on argcount
 
   private[sql] def checkNullability(
       input: Expression,
@@ -666,7 +706,8 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       colPath: Seq[String],
       fillDefaultValue: Boolean,
       enforceFullOutput: Boolean,
-      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck): Option[NamedExpression] = {
+      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean): Option[NamedExpression] = {
     val nullCheckedInput = checkNullability(input, expected, conf, colPath)
     val fields = inputType.zipWithIndex.map { case (f, i) =>
       Alias(GetStructField(nullCheckedInput, i, Some(f.name)), f.name)()
@@ -675,11 +716,11 @@ object TableOutputResolver extends SQLConfHelper with Logging {
     // Generated columns cannot be nested, so the auto-filled set is always empty here.
     val (resolved, _) = if (byName) {
       reorderColumnsByName(tableName, fields, toAttributes(expectedType), conf, addError, colPath,
-        defaultValueMode, enforceFullOutput, ansiStoreAssignmentCastCheck)
+        defaultValueMode, enforceFullOutput, ansiStoreAssignmentCastCheck, objectAssignment)
     } else {
       resolveColumnsByPosition(
         tableName, fields, toAttributes(expectedType), conf, addError, colPath, fillDefaultValue,
-        ansiStoreAssignmentCastCheck)
+        ansiStoreAssignmentCastCheck, objectAssignment)
     }
     if (resolved.length == expectedType.length) {
       val struct = CreateStruct(resolved)
@@ -711,7 +752,8 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       colPath: Seq[String],
       fillDefaultValue: Boolean,
       enforceFullOutput: Boolean,
-      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck): Option[NamedExpression] = {
+      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean): Option[NamedExpression] = {
     val nullCheckedInput = checkNullability(input, expected, conf, colPath)
     val param = NamedLambdaVariable("element", inputType.elementType, inputType.containsNull)
     val fakeAttr =
@@ -720,11 +762,11 @@ object TableOutputResolver extends SQLConfHelper with Logging {
     val (res, _) = if (byName) {
       val defaultValueMode = if (fillDefaultValue) RECURSE else NONE
       reorderColumnsByName(tableName, Seq(param), Seq(fakeAttr), conf, addError, colPath,
-        defaultValueMode, enforceFullOutput, ansiStoreAssignmentCastCheck)
+        defaultValueMode, enforceFullOutput, ansiStoreAssignmentCastCheck, objectAssignment)
     } else {
       resolveColumnsByPosition(
         tableName, Seq(param), Seq(fakeAttr), conf, addError, colPath, fillDefaultValue,
-        ansiStoreAssignmentCastCheck)
+        ansiStoreAssignmentCastCheck, objectAssignment)
     }
     if (res.length == 1) {
       val castedArray =
@@ -756,7 +798,8 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       colPath: Seq[String],
       fillDefaultValue: Boolean,
       enforceFullOutput: Boolean,
-      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck): Option[NamedExpression] = {
+      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean): Option[NamedExpression] = {
     val nullCheckedInput = checkNullability(input, expected, conf, colPath)
 
     val keyParam = NamedLambdaVariable("key", inputType.keyType, nullable = false)
@@ -765,11 +808,11 @@ object TableOutputResolver extends SQLConfHelper with Logging {
     // Generated columns cannot be nested, so the auto-filled set is always empty here.
     val (resKey, _) = if (byName) {
       reorderColumnsByName(tableName, Seq(keyParam), Seq(fakeKeyAttr), conf, addError, colPath,
-        defaultValueFillMode, enforceFullOutput, ansiStoreAssignmentCastCheck)
+        defaultValueFillMode, enforceFullOutput, ansiStoreAssignmentCastCheck, objectAssignment)
     } else {
       resolveColumnsByPosition(
         tableName, Seq(keyParam), Seq(fakeKeyAttr), conf, addError, colPath, fillDefaultValue,
-        ansiStoreAssignmentCastCheck)
+        ansiStoreAssignmentCastCheck, objectAssignment)
     }
 
     val valueParam =
@@ -779,11 +822,11 @@ object TableOutputResolver extends SQLConfHelper with Logging {
     // Generated columns cannot be nested, so the auto-filled set is always empty here.
     val (resValue, _) = if (byName) {
       reorderColumnsByName(tableName, Seq(valueParam), Seq(fakeValueAttr), conf, addError, colPath,
-        defaultValueFillMode, enforceFullOutput, ansiStoreAssignmentCastCheck)
+        defaultValueFillMode, enforceFullOutput, ansiStoreAssignmentCastCheck, objectAssignment)
     } else {
       resolveColumnsByPosition(
         tableName, Seq(valueParam), Seq(fakeValueAttr), conf, addError, colPath, fillDefaultValue,
-        ansiStoreAssignmentCastCheck)
+        ansiStoreAssignmentCastCheck, objectAssignment)
     }
 
     if (resKey.length == 1 && resValue.length == 1) {
@@ -878,7 +921,8 @@ object TableOutputResolver extends SQLConfHelper with Logging {
       conf: SQLConf,
       addError: String => Unit,
       colPath: Seq[String],
-      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck): Option[NamedExpression] = {
+      ansiStoreAssignmentCastCheck: AnsiStoreAssignmentCastCheck,
+      objectAssignment: Boolean): Option[NamedExpression] = {
 
     val attrTypeHasCharVarchar = CharVarcharUtils.hasCharVarchar(tableAttr.dataType)
     val attrTypeWithoutCharVarchar = if (attrTypeHasCharVarchar) {
@@ -902,7 +946,7 @@ object TableOutputResolver extends SQLConfHelper with Logging {
           val udtUnwrapped = unwrapUDT(queryExpr)
           val casted = cast(
             udtUnwrapped, attrTypeWithoutCharVarchar, conf, colPath.quoted,
-            objectAssignment = true)
+            objectAssignment)
           if (!attrTypeHasCharVarchar ||
               !CharVarcharUtils.shouldApplyWriteSideLengthCheck(conf)) {
             casted

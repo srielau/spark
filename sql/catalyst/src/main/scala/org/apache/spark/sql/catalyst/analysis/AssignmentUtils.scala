@@ -146,7 +146,7 @@ object AssignmentUtils extends SQLConfHelper with CastSupport {
         val actualAttr = restoreActualType(attr)
         val value = matchingAssignments.head.value
         val coerceMode = if (coerceNestedTypes) RECURSE else NONE
-        TableOutputResolver.resolveUpdate(
+        TableOutputResolver.resolveInsert(
           "", value, actualAttr, conf, err => errors += err, colPath, coerceMode,
           ansiStoreAssignmentCastCheck)
       }

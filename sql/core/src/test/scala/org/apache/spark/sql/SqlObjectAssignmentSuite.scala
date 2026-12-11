@@ -164,19 +164,47 @@ class SqlObjectAssignmentSuite extends QueryTest with SharedSparkSession {
   test("SPARK-62167: UPDATE and MERGE reject OBJECT assignment casts") {
     withObjectAssignmentConf() {
       withTable("rowcat.t") {
-        sql("CREATE TABLE rowcat.t (id INT NOT NULL, o OBJECT<a BIGINT NOT NULL>)")
+        sql(
+          """CREATE TABLE rowcat.t (
+            |  id INT NOT NULL,
+            |  o OBJECT<a BIGINT NOT NULL>,
+            |  s STRUCT<o: OBJECT<a BIGINT NOT NULL> NOT NULL>,
+            |  a ARRAY<OBJECT<a BIGINT NOT NULL>>,
+            |  m MAP<STRING, OBJECT<a BIGINT NOT NULL>>)
+            |""".stripMargin)
 
-        intercept[AnalysisException] {
-          sql("UPDATE rowcat.t SET o = object('a', 1)")
+        Seq(
+          "o" -> "object('a', 1)",
+          "s" -> "named_struct('o', object('a', 1))",
+          "a" -> "array(object('a', 1))",
+          "m" -> "map('k', object('a', 1))").foreach { case (column, value) =>
+          intercept[AnalysisException] {
+            sql(s"UPDATE rowcat.t SET $column = $value")
+          }
+          intercept[AnalysisException] {
+            sql(
+              s"""MERGE INTO rowcat.t target
+                 |USING (SELECT 1 AS id) source
+                 |ON target.id = source.id
+                 |WHEN MATCHED THEN UPDATE SET $column = $value
+                 |""".stripMargin)
+          }
         }
-        intercept[AnalysisException] {
-          sql(
-            """MERGE INTO rowcat.t t
-              |USING (SELECT 1 AS id) s
-              |ON t.id = s.id
-              |WHEN MATCHED THEN UPDATE SET o = object('a', 1)
-              |""".stripMargin)
-        }
+
+        sql(
+          """MERGE INTO rowcat.t target
+            |USING (SELECT 1 AS id) source
+            |ON target.id = source.id
+            |WHEN NOT MATCHED THEN INSERT (id, o, s, a, m) VALUES (
+            |  source.id,
+            |  object('a', 1),
+            |  named_struct('o', object('a', 2)),
+            |  array(object('a', 3)),
+            |  map('k', object('a', 4)))
+            |""".stripMargin)
+        checkAnswer(
+          spark.table("rowcat.t"),
+          Row(1, Row(1L), Row(Row(2L)), Seq(Row(3L)), Map("k" -> Row(4L))))
       }
     }
   }
