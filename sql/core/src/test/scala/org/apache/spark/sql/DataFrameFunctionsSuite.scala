@@ -379,24 +379,38 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
     }
   }
 
-  test("SPARK-62163: collated nested OBJECT keys use hash joins") {
+  test("SPARK-62163: coerced collated nested OBJECT keys use hash joins") {
     withSQLConf(
         SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
         SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "false",
         SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
+        SQLConf.PREFER_SORTMERGEJOIN.key -> "true",
         SQLConf.SHUFFLE_PARTITIONS.key -> "2") {
-      def rows(value: String): DataFrame = spark.range(5).selectExpr(
-        "id",
-        s"""IF(id = 4, NULL, object('nested', object('struct',
-           |  named_struct('id', id, 'array', array(
-           |    collate(IF(id = 3, CAST(NULL AS STRING), '$value'), 'UTF8_LCASE')))))) AS o
-           |""".stripMargin)
-      val left = rows("a").as("l")
-      val rawRight = rows("A").as("r")
+      def rows(value: String, wideNullable: Boolean): DataFrame = {
+        val number = if (wideNullable) {
+          "IF(id < 0, CAST(NULL AS BIGINT), id)"
+        } else {
+          "CAST(id AS INT)"
+        }
+        spark.range(5).selectExpr(
+          "id",
+          s"""IF(id = 4, NULL, object('nested', object(
+             |  'number', $number,
+             |  'struct', named_struct('id', id, 'array', array(
+             |    collate(IF(id = 3, CAST(NULL AS STRING), '$value'), 'UTF8_LCASE')))))) AS o
+             |""".stripMargin)
+      }
+      val left = rows("a", wideNullable = false).as("l")
+      val rawRight = rows("A", wideNullable = true).as("r")
       val expected = (0L until 4L).map(id => Row(id, id))
 
-      for (broadcastJoin <- Seq(true, false); nullSafe <- Seq(false, true)) {
-        val right = if (broadcastJoin) broadcast(rawRight) else rawRight.hint("shuffle_hash")
+      for (joinMode <- Seq("broadcast", "shuffle_hash", "unhinted");
+          nullSafe <- Seq(false, true)) {
+        val right = joinMode match {
+          case "broadcast" => broadcast(rawRight)
+          case "shuffle_hash" => rawRight.hint("shuffle_hash")
+          case _ => rawRight
+        }
         val condition = if (nullSafe) {
           col("l.o").eqNullSafe(col("r.o"))
         } else {
@@ -405,11 +419,13 @@ class DataFrameFunctionsSuite extends SharedSparkSession {
         val joined = left.join(right, condition).select(col("l.id"), col("r.id"))
         checkAnswer(joined, if (nullSafe) expected :+ Row(4L, 4L) else expected)
         val plan = joined.queryExecution.executedPlan
-        if (broadcastJoin) {
-          assert(plan.collect { case j: BroadcastHashJoinExec => j }.nonEmpty)
-        } else {
-          assert(plan.collect { case j: ShuffledHashJoinExec => j }.nonEmpty)
+        joinMode match {
+          case "broadcast" =>
+            assert(plan.collect { case j: BroadcastHashJoinExec => j }.nonEmpty)
+          case _ =>
+            assert(plan.collect { case j: ShuffledHashJoinExec => j }.nonEmpty)
         }
+        assert(plan.collect { case j: SortMergeJoinExec => j }.isEmpty)
         assert(plan.collect { case j: BroadcastNestedLoopJoinExec => j }.isEmpty)
         assert(plan.collect { case j: CartesianProductExec => j }.isEmpty)
       }

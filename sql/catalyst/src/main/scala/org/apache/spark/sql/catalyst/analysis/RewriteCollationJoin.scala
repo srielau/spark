@@ -36,7 +36,7 @@ object RewriteCollationJoin extends Rule[LogicalPlan] {
   def apply(plan: LogicalPlan): LogicalPlan = plan transform {
     case j @ Join(_, _, _, Some(condition), _) =>
       val newCondition = condition transform {
-        case e @ Equality(l: AttributeReference, r: AttributeReference) =>
+        case e @ Equality(l, r) if isObjectEqualityKey(l) && isObjectEqualityKey(r) =>
           e.withNewChildren(Seq(processExpression(l, l.dataType), processExpression(r, r.dataType)))
       }
       if (!newCondition.fastEquals(condition)) {
@@ -44,6 +44,13 @@ object RewriteCollationJoin extends Rule[LogicalPlan] {
       } else {
         j
       }
+  }
+
+  private def isObjectEqualityKey(expr: Expression): Boolean = expr match {
+    case _: AttributeReference => true
+    case c: Cast => c.containsTag(Cast.OBJECT_EQUALITY) &&
+      c.child.isInstanceOf[AttributeReference]
+    case _ => false
   }
 
   /**
@@ -80,10 +87,14 @@ object RewriteCollationJoin extends Rule[LogicalPlan] {
     val struct = CreateNamedStruct(fields.zipWithIndex.flatMap { case (f, i) =>
       Seq(Literal(f.name), processExpression(GetStructField(str, i, Some(f.name)), f.dataType))
     }.toImmutableArraySeq)
+    val value = str.dataType match {
+      case _: SqlObjectType => CreateObjectValue(struct, SqlObjectType(struct.dataType.fields))
+      case _ => struct
+    }
     if (str.nullable) {
-      If(IsNull(str), Literal(null, struct.dataType), struct)
+      If(IsNull(str), Literal(null, value.dataType), value)
     } else {
-      struct
+      value
     }
   }
 
