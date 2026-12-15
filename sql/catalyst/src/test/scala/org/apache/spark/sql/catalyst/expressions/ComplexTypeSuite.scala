@@ -17,7 +17,7 @@
 
 package org.apache.spark.sql.catalyst.expressions
 
-import org.apache.spark.{SparkFunSuite, SparkRuntimeException}
+import org.apache.spark.{SparkException, SparkFunSuite, SparkRuntimeException}
 import org.apache.spark.sql.AnalysisException
 import org.apache.spark.sql.Row
 import org.apache.spark.sql.catalyst.InternalRow
@@ -1356,6 +1356,38 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
           objectType(StructField("A", StringType), StructField("a", StringType)),
           objectType(StructField("a", IntegerType), StructField("A", IntegerType)),
           analysisCaseSensitive = true)
+      }
+    }
+  }
+
+  test("SPARK-62169: explicit OBJECT cast fails without analyzed ordinals") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val from = SqlObjectType(Array(
+        StructField("a", StringType),
+        StructField("b", StringType)))
+      val to = SqlObjectType(Array(
+        StructField("b", IntegerType),
+        StructField("a", IntegerType)))
+      val input = Literal.create(Row("1", "2"), from)
+      val message = s"Missing analyzed source ordinals for OBJECT cast from $from to $to."
+
+      Seq(Cast.USER_SPECIFIED_CAST, Cast.RECOLORED_USER_CAST).foreach { tag =>
+        val cast = Cast(input, to)
+        cast.setTagValue(tag, ())
+        assert(cast.checkInputDataTypes().isSuccess)
+        val rebuilt = cast.copy()
+        rebuilt.setTagValue(tag, ())
+
+        checkError(
+          exception = intercept[SparkException](rebuilt.eval(EmptyRow)),
+          condition = "INTERNAL_ERROR",
+          parameters = Map("message" -> message))
+        checkError(
+          exception = intercept[SparkException] {
+            GenerateUnsafeProjection.generate(Seq(rebuilt)).apply(EmptyRow)
+          },
+          condition = "INTERNAL_ERROR",
+          parameters = Map("message" -> message))
       }
     }
   }

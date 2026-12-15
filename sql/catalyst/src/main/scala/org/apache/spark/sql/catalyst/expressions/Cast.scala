@@ -2049,6 +2049,10 @@ case class Cast(
           throw SparkException.internalError(
             s"Missing analyzed source ordinals for OBJECT cast from $from to $to.")
         })
+      case None if containsTag(Cast.USER_SPECIFIED_CAST) ||
+          containsTag(Cast.RECOLORED_USER_CAST) =>
+        throw SparkException.internalError(
+          s"Missing analyzed source ordinals for OBJECT cast from $from to $to.")
       case None =>
         from.fields.indices.toArray
     }
