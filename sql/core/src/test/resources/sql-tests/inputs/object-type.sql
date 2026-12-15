@@ -302,16 +302,40 @@ SELECT CAST(
 SELECT CAST(CAST(NULL AS OBJECT<a STRING, b STRING>) AS OBJECT<b INT, a INT>);
 SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 
--- ASSERT ERROR: renamed, degree-mismatched, incompatible, and STRUCT/OBJECT casts.
+-- Explicit STRUCT-to-OBJECT casts match names; OBJECT-to-STRUCT casts are positional.
+SELECT CAST(named_struct('a', '1', 'b', '2') AS OBJECT<a INT, b INT>);
+SELECT CAST(named_struct('a', '1', 'b', '2') AS OBJECT<b INT, a INT>);
+SELECT CAST(
+  named_struct('outer', named_struct('x', '3', 'y', CAST(NULL AS STRING)))
+  AS OBJECT<outer OBJECT<y INT, x INT>>);
+SELECT CAST(CAST(NULL AS STRUCT<a: STRING>) AS OBJECT<a INT>);
+SELECT CAST(object('a', '1', 'b', '2') AS STRUCT<a: INT, b: INT>);
+SELECT CAST(object('a', '1', 'b', '2') AS STRUCT<x: INT, y: INT>);
+SELECT CAST(
+  object('outer', object('x', '3', 'y', CAST(NULL AS STRING)))
+  AS STRUCT<renamed: STRUCT<first: INT, second: INT>>);
+SELECT CAST(
+  CAST(named_struct('a', '1', 'b', '2') AS OBJECT<a INT, b INT>)
+  AS STRUCT<a: BIGINT, b: BIGINT>);
+
+-- ASSERT ERROR: renamed, degree-mismatched, incompatible, implicit, and TRY casts.
 SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT>);
 SELECT CAST(object('a', '1') AS OBJECT<a INT, b INT>);
 SELECT CAST(object('a', array(1)) AS OBJECT<a INT>);
-SELECT CAST(object('a', 1) AS STRUCT<a: INT>);
-SELECT CAST(named_struct('a', 1) AS OBJECT<a INT>);
+SELECT CAST(named_struct('a', '1', 'b', '2') AS OBJECT<a INT, c INT>);
+SELECT CAST(named_struct('a', '1') AS OBJECT<a INT, b INT>);
+SELECT CAST(named_struct('a', array(1)) AS OBJECT<a INT>);
+SELECT CAST(object('a', '1') AS STRUCT<a: INT, b: INT>);
+SELECT CAST(object('a', '1', 'b', array(1)) AS STRUCT<a: INT, b: INT>);
+SELECT IF(true, named_struct('a', 1), object('a', 1));
+SELECT TRY_CAST(named_struct('a', '1') AS OBJECT<a INT>);
+SELECT TRY_CAST(object('a', '1') AS STRUCT<a: INT>);
 
 SET spark.sql.caseSensitive=true;
 SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
+SELECT CAST(named_struct('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SET spark.sql.caseSensitive=false;
+SELECT CAST(named_struct('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 
 -- Declared function returns use name-checked positional OBJECT assignment.
 SET spark.sql.caseSensitive=false;

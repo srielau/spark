@@ -1290,12 +1290,6 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       assert(nestedCast.checkInputDataTypes().isSuccess)
       checkEvaluation(nestedCast, Row(Row(2, 1)))
 
-      assert(explicitCast(twoInput, StructType(two.fields)).checkInputDataTypes().isFailure)
-      assert(
-        explicitCast(Literal.create(Row("1", "2"), StructType(two.fields)), two)
-          .checkInputDataTypes()
-          .isFailure)
-
       val tryCast = Cast(twoInput, converted, evalMode = EvalMode.TRY)
       tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
       assert(tryCast.checkInputDataTypes().isFailure)
@@ -1388,6 +1382,130 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
           },
           condition = "INTERNAL_ERROR",
           parameters = Map("message" -> message))
+      }
+    }
+  }
+
+  test("SPARK-62170: explicit casts between STRUCT and OBJECT") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def explicitCast(
+        input: Expression,
+        to: DataType,
+        tag: TreeNodeTag[Unit] = Cast.USER_SPECIFIED_CAST): Cast = {
+      val cast = Cast(input, to)
+      cast.setTagValue(tag, ())
+      cast
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val structType = StructType(
+        StructField("a", StringType) :: StructField("b", StringType) :: Nil)
+      val objectTypeAB =
+        objectType(StructField("a", IntegerType), StructField("b", IntegerType))
+      val objectTypeBA =
+        objectType(StructField("b", IntegerType), StructField("a", IntegerType))
+      val structInput = Literal.create(Row("1", "2"), structType)
+
+      Seq(Cast.USER_SPECIFIED_CAST, Cast.RECOLORED_USER_CAST).foreach { tag =>
+        val sameOrder = explicitCast(structInput, objectTypeAB, tag)
+        assert(sameOrder.checkInputDataTypes().isSuccess)
+        checkEvaluation(sameOrder, Row(1, 2))
+
+        val reordered = explicitCast(structInput, objectTypeBA, tag)
+        assert(reordered.checkInputDataTypes().isSuccess)
+        checkEvaluation(reordered, Row(2, 1))
+        checkEvaluation(
+          explicitCast(Literal.create(Row(null, "2"), structType), objectTypeBA, tag),
+          Row(2, null))
+        checkEvaluation(explicitCast(Literal.create(null, structType), objectTypeBA, tag), null)
+      }
+
+      val nestedStruct = StructType(Seq(StructField(
+        "outer",
+        StructType(StructField("x", StringType) :: StructField("y", StringType) :: Nil))))
+      val nestedObject = objectType(StructField(
+        "outer",
+        objectType(StructField("y", IntegerType), StructField("x", IntegerType))))
+      val nestedCast = explicitCast(
+        Literal.create(Row(Row("1", null)), nestedStruct),
+        nestedObject)
+      assert(nestedCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(nestedCast, Row(Row(null, 1)))
+
+      val sourceObject = objectType(
+        StructField("a", StringType),
+        StructField("b", StringType))
+      val objectInput = Literal.create(Row("1", "2"), sourceObject)
+      val renamedStruct = StructType(
+        StructField("x", IntegerType) :: StructField("y", IntegerType) :: Nil)
+      val objectToStruct = explicitCast(objectInput, renamedStruct)
+      assert(objectToStruct.checkInputDataTypes().isSuccess)
+      checkEvaluation(objectToStruct, Row(1, 2))
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        checkEvaluation(explicitCast(objectInput, renamedStruct), Row(1, 2))
+      }
+
+      val nestedSourceObject = objectType(StructField(
+        "outer",
+        objectType(StructField("x", StringType), StructField("y", StringType))))
+      val nestedTargetStruct = StructType(Seq(StructField(
+        "renamed",
+        StructType(StructField("first", IntegerType) ::
+          StructField("second", IntegerType) :: Nil))))
+      val nestedObjectToStruct = explicitCast(
+        Literal.create(Row(Row("1", null)), nestedSourceObject),
+        nestedTargetStruct)
+      assert(nestedObjectToStruct.checkInputDataTypes().isSuccess)
+      checkEvaluation(nestedObjectToStruct, Row(Row(1, null)))
+
+      val roundTripToObject = explicitCast(structInput, objectTypeAB)
+      assert(roundTripToObject.checkInputDataTypes().isSuccess)
+      val roundTrip = explicitCast(roundTripToObject, StructType(objectTypeAB.fields))
+      assert(roundTrip.checkInputDataTypes().isSuccess)
+      checkEvaluation(roundTrip, Row(1, 2))
+
+      val caseStruct = StructType(
+        StructField("A", StringType) :: StructField("b", StringType) :: Nil)
+      val caseObject =
+        objectType(StructField("B", IntegerType), StructField("a", IntegerType))
+      val caseCast = explicitCast(Literal.create(Row("1", "2"), caseStruct), caseObject)
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        assert(caseCast.checkInputDataTypes().isSuccess)
+      }
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        checkEvaluation(caseCast, Row(2, 1))
+        assert(
+          explicitCast(Literal.create(Row("1", "2"), caseStruct), caseObject)
+            .checkInputDataTypes()
+            .isFailure)
+      }
+
+      Seq(
+        objectType(StructField("a", IntegerType), StructField("c", IntegerType)),
+        objectType(StructField("a", IntegerType)),
+        objectType(StructField("a", IntegerType), StructField("b", ArrayType(IntegerType))))
+        .foreach { target =>
+          assert(explicitCast(structInput, target).checkInputDataTypes().isFailure)
+        }
+      Seq(
+        StructType(StructField("x", IntegerType) :: Nil),
+        StructType(
+          StructField("x", IntegerType) :: StructField("y", ArrayType(IntegerType)) :: Nil))
+        .foreach { target =>
+          assert(explicitCast(objectInput, target).checkInputDataTypes().isFailure)
+        }
+
+      Seq((structInput, objectTypeAB), (objectInput, renamedStruct)).foreach {
+        case (input, target) =>
+          assert(Cast(input, target).checkInputDataTypes().isFailure)
+          val tryCast = Cast(input, target, evalMode = EvalMode.TRY)
+          tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+          assert(tryCast.checkInputDataTypes().isFailure)
+
+          val assignment = Cast(input, target, ansiEnabled = true)
+          assignment.setTagValue(Cast.BY_TABLE_INSERTION, ())
+          assignment.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+          assert(assignment.checkInputDataTypes().isFailure)
       }
     }
   }
