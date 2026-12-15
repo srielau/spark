@@ -21,6 +21,8 @@ import java.time.{ZoneId, ZoneOffset}
 import java.util.Locale
 import java.util.concurrent.TimeUnit._
 
+import scala.collection.mutable
+
 import org.apache.spark.{QueryContext, SparkArithmeticException, SparkException, SparkIllegalArgumentException}
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.analysis.TypeCheckResult
@@ -380,10 +382,28 @@ object Cast extends QueryErrorsBase {
   private def canCastForExplicitObject(
       from: DataType,
       to: DataType,
-      canCast: (DataType, DataType) => Boolean): Boolean = {
+      canCast: (DataType, DataType) => Boolean,
+      analyzedSourceOrdinals: Option[ObjectSourceOrdinals] = None): Option[ObjectSourceOrdinals] = {
+    val sourceOrdinalsByType =
+      mutable.Map.empty[(SqlObjectType, SqlObjectType), Array[Int]]
+    analyzedSourceOrdinals.foreach(sourceOrdinalsByType ++= _)
+
+    def sourceOrdinals(from: SqlObjectType, to: SqlObjectType): Option[Array[Int]] = {
+      sourceOrdinalsByType.get((from, to)).orElse {
+        if (analyzedSourceOrdinals.isDefined) {
+          None
+        } else {
+          objectSourceOrdinals(from, to).map { sourceOrdinals =>
+            sourceOrdinalsByType((from, to)) = sourceOrdinals
+            sourceOrdinals
+          }
+        }
+      }
+    }
+
     def hasMatchingObjectShape(from: DataType, to: DataType): Boolean = (from, to) match {
       case (f: SqlObjectType, t: SqlObjectType) =>
-        objectSourceOrdinals(f, t).exists { sourceOrdinals =>
+        sourceOrdinals(f, t).exists { sourceOrdinals =>
           sourceOrdinals.zip(t.fields).forall { case (sourceOrdinal, toField) =>
             val fromField = f.fields(sourceOrdinal)
             hasMatchingObjectShape(fromField.dataType, toField.dataType)
@@ -404,30 +424,43 @@ object Cast extends QueryErrorsBase {
           !to.existsRecursively(_.isInstanceOf[SqlObjectType])
     }
 
-    def objectToStruct(from: DataType, to: DataType): DataType = (from, to) match {
+    def sourceObjectToStruct(from: DataType, to: DataType): DataType = (from, to) match {
       case (f: SqlObjectType, t: SqlObjectType) =>
-        val sourceOrdinals = objectSourceOrdinals(f, t).get
+        val sourceOrdinals = sourceOrdinalsByType((f, t))
         StructType(sourceOrdinals.zip(t.fields).map { case (sourceOrdinal, toField) =>
           val fromField = f.fields(sourceOrdinal)
-          fromField.copy(dataType = objectToStruct(fromField.dataType, toField.dataType))
+          fromField.copy(dataType = sourceObjectToStruct(fromField.dataType, toField.dataType))
         })
       case (ArrayType(fromType, containsNull), ArrayType(toType, _)) =>
-        ArrayType(objectToStruct(fromType, toType), containsNull)
+        ArrayType(sourceObjectToStruct(fromType, toType), containsNull)
       case (MapType(fromKey, fromValue, valueContainsNull), MapType(toKey, toValue, _)) =>
         MapType(
-          objectToStruct(fromKey, toKey),
-          objectToStruct(fromValue, toValue),
+          sourceObjectToStruct(fromKey, toKey),
+          sourceObjectToStruct(fromValue, toValue),
           valueContainsNull)
       case (StructType(fromFields), StructType(toFields)) =>
         StructType(fromFields.zip(toFields).map { case (fromField, toField) =>
-          fromField.copy(dataType = objectToStruct(fromField.dataType, toField.dataType))
+          fromField.copy(
+            dataType = sourceObjectToStruct(fromField.dataType, toField.dataType))
         })
       case _ => from
     }
 
-    hasMatchingObjectShape(from, to) &&
-      canCast(objectToStruct(from, to), objectToStruct(to, to))
+    def objectToStruct(dataType: DataType): DataType = dataType.transformRecursively {
+      case o: SqlObjectType =>
+        StructType(o.fields.map { field =>
+          field.copy(dataType = objectToStruct(field.dataType))
+        })
+    }
+
+    Option.when(
+      hasMatchingObjectShape(from, to) &&
+        canCast(sourceObjectToStruct(from, to), objectToStruct(to)))(
+      sourceOrdinalsByType.toMap)
   }
+
+  private type ObjectSourceOrdinals =
+    Map[(SqlObjectType, SqlObjectType), Array[Int]]
 
   private def objectSourceOrdinals(from: SqlObjectType, to: SqlObjectType): Option[Array[Int]] = {
     val resolver = SQLConf.get.resolver
@@ -1103,14 +1136,22 @@ case class Cast(
   def this(child: Expression, dataType: DataType, timeZoneId: Option[String]) =
     this(child, dataType, timeZoneId, evalMode = EvalMode.fromSQLConf(SQLConf.get))
 
+  private var analyzedObjectSourceOrdinals: Option[Cast.ObjectSourceOrdinals] = None
+
+  private def copyObjectSourceOrdinals(cast: Cast): Cast = {
+    cast.analyzedObjectSourceOrdinals = analyzedObjectSourceOrdinals
+    cast
+  }
+
   override def withTimeZone(timeZoneId: String): TimeZoneAwareExpression =
-    copy(timeZoneId = Option(timeZoneId))
+    copyObjectSourceOrdinals(copy(timeZoneId = Option(timeZoneId)))
 
   // Parser, Column.cast, and Connect set USER_SPECIFIED_CAST. Analyzer-inserted Casts do not.
   override protected def truncateCharVarcharOnCast: Boolean =
     containsTag(Cast.USER_SPECIFIED_CAST)
 
-  override protected def withNewChildInternal(newChild: Expression): Cast = copy(child = newChild)
+  override protected def withNewChildInternal(newChild: Expression): Cast =
+    copyObjectSourceOrdinals(copy(child = newChild))
 
   override def isTotal: Boolean = Cast.isTotalCast(child.dataType, dataType, evalMode)
 
@@ -1215,7 +1256,14 @@ case class Cast(
     } else if (!isTryCast &&
         (containsTag(Cast.USER_SPECIFIED_CAST) || containsTag(Cast.RECOLORED_USER_CAST)) &&
         child.dataType.isInstanceOf[SqlObjectType] && dataType.isInstanceOf[SqlObjectType]) {
-      Cast.canCastForExplicitObject(child.dataType, dataType, canCastFn)
+      Cast.canCastForExplicitObject(
+        child.dataType,
+        dataType,
+        canCastFn,
+        analyzedObjectSourceOrdinals).exists { sourceOrdinals =>
+        analyzedObjectSourceOrdinals = Some(sourceOrdinals)
+        true
+      }
     } else {
       canCastFn(child.dataType, dataType)
     }
@@ -1992,6 +2040,20 @@ case class Cast(
     })
   }
 
+  private def objectSourceOrdinalsForEval(
+      from: SqlObjectType,
+      to: SqlObjectType): Array[Int] = {
+    analyzedObjectSourceOrdinals match {
+      case Some(sourceOrdinals) =>
+        sourceOrdinals.getOrElse((from, to), {
+          throw SparkException.internalError(
+            s"Missing analyzed source ordinals for OBJECT cast from $from to $to.")
+        })
+      case None =>
+        from.fields.indices.toArray
+    }
+  }
+
   private def castInternal(from: DataType, to: DataType): Any => Any = {
     // If the cast does not change the structure, then we don't really need to cast anything.
     // We can return what the children return. Same thing should happen in the codegen path.
@@ -2042,7 +2104,7 @@ case class Cast(
           castStruct(
             StructType(fromObject.fields),
             StructType(o.fields),
-            Cast.objectSourceOrdinals(fromObject, o).getOrElse(Array.emptyIntArray))
+            objectSourceOrdinalsForEval(fromObject, o))
         case udt: UserDefinedType[_] if udt.acceptsType(from) =>
           identity[Any]
         case ft: FileType if ft.acceptsType(from) =>
@@ -2182,7 +2244,7 @@ case class Cast(
         StructType(fromObject.fields),
         StructType(o.fields),
         ctx,
-        Cast.objectSourceOrdinals(fromObject, o).getOrElse(Array.emptyIntArray))
+        objectSourceOrdinalsForEval(fromObject, o))
     case udt: UserDefinedType[_] if udt.acceptsType(from) =>
       (c, evPrim, evNull) => code"$evPrim = $c;"
     case ft: FileType if ft.acceptsType(from) =>

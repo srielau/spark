@@ -1326,6 +1326,37 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
         assert(explicitCast(caseInput, lower).checkInputDataTypes().isFailure)
       }
+
+      def checkCaseSensitivityTransition(
+          transitionFrom: SqlObjectType,
+          transitionTo: SqlObjectType,
+          analysisCaseSensitive: Boolean): Unit = {
+        val topLevelCast = explicitCast(
+          Literal.create(Row("1", "2"), transitionFrom),
+          transitionTo)
+        val nestedFrom = objectType(StructField("outer", transitionFrom))
+        val nestedTo = objectType(StructField("outer", transitionTo))
+        val nestedCast = explicitCast(
+          Literal.create(Row(Row("1", "2")), nestedFrom),
+          nestedTo)
+
+        withSQLConf(SQLConf.CASE_SENSITIVE.key -> analysisCaseSensitive.toString) {
+          assert(topLevelCast.checkInputDataTypes().isSuccess)
+          assert(nestedCast.checkInputDataTypes().isSuccess)
+        }
+        withSQLConf(SQLConf.CASE_SENSITIVE.key -> (!analysisCaseSensitive).toString) {
+          checkEvaluation(topLevelCast, Row(2, 1))
+          checkEvaluation(nestedCast, Row(Row(2, 1)))
+        }
+      }
+
+      checkCaseSensitivityTransition(upper, lower, analysisCaseSensitive = false)
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        checkCaseSensitivityTransition(
+          objectType(StructField("A", StringType), StructField("a", StringType)),
+          objectType(StructField("a", IntegerType), StructField("A", IntegerType)),
+          analysisCaseSensitive = true)
+      }
     }
   }
 
