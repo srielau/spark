@@ -1207,7 +1207,7 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     checkEvaluation(cast, Row(Row(1L)), InternalRow(InternalRow(InternalRow(1))))
   }
 
-  test("SPARK-62168: explicit OBJECT cast matches attributes by name and order") {
+  test("SPARK-62169: explicit OBJECT cast matches attributes by name") {
     def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
     def explicitCast(
         input: Expression,
@@ -1222,21 +1222,21 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
       val fromInner = objectType(StructField("x", StringType))
       val toInner = objectType(StructField("x", IntegerType))
-      val from = objectType(
-        StructField("a", StringType),
-        StructField("n", fromInner))
-      val to = objectType(
-        StructField("a", IntegerType),
-        StructField("n", toInner))
+      val from = objectType(StructField("a", StringType), StructField("n", fromInner))
+      val to = objectType(StructField("a", IntegerType), StructField("n", toInner))
       val input = BoundReference(0, from, nullable = true)
 
       Seq(false, true).foreach { ansiEnabled =>
         val cast = explicitCast(input, to, ansiEnabled)
         assert(cast.checkInputDataTypes().isSuccess)
-        checkEvaluation(cast, Row(1, Row(2)),
-          InternalRow(InternalRow(UTF8String.fromString("1"),
-            InternalRow(UTF8String.fromString("2")))))
-        checkEvaluation(cast, Row(null, Row(null)),
+        checkEvaluation(
+          cast,
+          Row(1, Row(2)),
+          InternalRow(
+            InternalRow(UTF8String.fromString("1"), InternalRow(UTF8String.fromString("2")))))
+        checkEvaluation(
+          cast,
+          Row(null, Row(null)),
           InternalRow(InternalRow(null, InternalRow(null))))
         checkEvaluation(cast, null, InternalRow(null))
       }
@@ -1249,28 +1249,52 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       checkEvaluation(ansiNotNullCast, Row(1))
       assert(explicitCast(nonNullInput, nonNullInt).checkInputDataTypes().isFailure)
       val nullableString = objectType(StructField("a", StringType, nullable = true))
-      assert(explicitCast(Literal.create(Row("1"), nullableString), nonNullInt,
-        ansiEnabled = true).checkInputDataTypes().isFailure)
+      assert(
+        explicitCast(Literal.create(Row("1"), nullableString), nonNullInt, ansiEnabled = true)
+          .checkInputDataTypes()
+          .isFailure)
 
       val two = objectType(StructField("a", StringType), StructField("b", StringType))
       val converted = objectType(StructField("a", IntegerType), StructField("b", IntegerType))
       val reordered = objectType(StructField("b", IntegerType), StructField("a", IntegerType))
       val renamed = objectType(StructField("a", IntegerType), StructField("c", IntegerType))
       val degree = objectType(StructField("a", IntegerType))
-      val incompatible = objectType(
-        StructField("a", IntegerType),
-        StructField("b", ArrayType(IntegerType)))
+      val incompatible =
+        objectType(StructField("a", IntegerType), StructField("b", ArrayType(IntegerType)))
       val twoInput = Literal.create(Row("1", "2"), two)
 
       Seq(Cast.USER_SPECIFIED_CAST, Cast.RECOLORED_USER_CAST).foreach { tag =>
         assert(explicitCast(twoInput, converted, tag = tag).checkInputDataTypes().isSuccess)
-        Seq(reordered, renamed, degree, incompatible).foreach { target =>
+        val reorderCast = explicitCast(twoInput, reordered, tag = tag)
+        assert(reorderCast.checkInputDataTypes().isSuccess)
+        checkEvaluation(reorderCast, Row(2, 1))
+        checkEvaluation(
+          explicitCast(Literal.create(Row(null, "2"), two), reordered, tag = tag),
+          Row(2, null))
+        checkEvaluation(explicitCast(Literal.create(null, two), reordered, tag = tag), null)
+        Seq(renamed, degree, incompatible).foreach { target =>
           assert(explicitCast(twoInput, target, tag = tag).checkInputDataTypes().isFailure)
         }
       }
+
+      val nestedFrom = objectType(
+        StructField(
+          "outer",
+          objectType(StructField("x", StringType), StructField("y", StringType))))
+      val nestedTo = objectType(
+        StructField(
+          "outer",
+          objectType(StructField("y", IntegerType), StructField("x", IntegerType))))
+      val nestedInput = Literal.create(Row(Row("1", "2")), nestedFrom)
+      val nestedCast = explicitCast(nestedInput, nestedTo)
+      assert(nestedCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(nestedCast, Row(Row(2, 1)))
+
       assert(explicitCast(twoInput, StructType(two.fields)).checkInputDataTypes().isFailure)
-      assert(explicitCast(Literal.create(Row("1", "2"), StructType(two.fields)), two)
-        .checkInputDataTypes().isFailure)
+      assert(
+        explicitCast(Literal.create(Row("1", "2"), StructType(two.fields)), two)
+          .checkInputDataTypes()
+          .isFailure)
 
       val tryCast = Cast(twoInput, converted, evalMode = EvalMode.TRY)
       tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
@@ -1279,17 +1303,25 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       unrelatedTagCast.setTagValue(TreeNodeTag[Unit]("unrelated_object_cast"), ())
       assert(unrelatedTagCast.checkInputDataTypes().isFailure)
 
-      val assignment = Cast(Literal.create(Row("1"), objectType(StructField("a", StringType))),
-        objectType(StructField("b", IntegerType)), ansiEnabled = true)
-      assignment.setTagValue(Cast.BY_TABLE_INSERTION, ())
-      assignment.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
-      assert(assignment.checkInputDataTypes().isFailure)
+      Seq(objectType(StructField("b", IntegerType)), reordered).foreach { assignmentType =>
+        val assignmentInput = if (assignmentType.fields.length == 1) {
+          Literal.create(Row("1"), objectType(StructField("a", StringType)))
+        } else {
+          twoInput
+        }
+        val assignment = Cast(assignmentInput, assignmentType, ansiEnabled = true)
+        assignment.setTagValue(Cast.BY_TABLE_INSERTION, ())
+        assignment.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+        assert(assignment.checkInputDataTypes().isFailure)
+      }
 
-      val upper = objectType(StructField("A", StringType))
-      val lower = objectType(StructField("a", IntegerType))
-      val caseInput = Literal.create(Row("1"), upper)
+      val upper = objectType(StructField("A", StringType), StructField("b", StringType))
+      val lower = objectType(StructField("B", IntegerType), StructField("a", IntegerType))
+      val caseInput = Literal.create(Row("1", "2"), upper)
       withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
-        assert(explicitCast(caseInput, lower).checkInputDataTypes().isSuccess)
+        val caseCast = explicitCast(caseInput, lower)
+        assert(caseCast.checkInputDataTypes().isSuccess)
+        checkEvaluation(caseCast, Row(2, 1))
       }
       withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
         assert(explicitCast(caseInput, lower).checkInputDataTypes().isFailure)

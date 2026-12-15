@@ -1988,32 +1988,33 @@ Project [cast(cast(null as object<a:string>) as object<a:int>) AS CAST(CAST(NULL
 
 
 -- !query
-SELECT CAST(object('A', '1') AS OBJECT<a INT>)
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<b INT, a INT>)
 -- !query analysis
-Project [cast(object(A, 1) as object<a:int>) AS CAST(object(A, 1) AS OBJECT<a: INT>)#x]
+Project [cast(object(a, 1, b, 2) as object<b:int,a:int>) AS CAST(object(a, 1, b, 2) AS OBJECT<b: INT, a: INT>)#x]
 +- OneRowRelation
 
 
 -- !query
-SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<b INT, a INT>)
+SELECT CAST(
+  object('outer', object('x', '3', 'y', CAST(NULL AS STRING)))
+  AS OBJECT<outer OBJECT<y INT, x INT>>)
 -- !query analysis
-org.apache.spark.sql.catalyst.ExtendedAnalysisException
-{
-  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
-  "sqlState" : "42K09",
-  "messageParameters" : {
-    "sqlExpr" : "\"CAST(object(a, 1, b, 2) AS OBJECT<b: INT, a: INT>)\"",
-    "srcType" : "\"OBJECT<a: STRING NOT NULL, b: STRING NOT NULL>\"",
-    "targetType" : "\"OBJECT<b: INT, a: INT>\""
-  },
-  "queryContext" : [ {
-    "objectType" : "",
-    "objectName" : "",
-    "startIndex" : 8,
-    "stopIndex" : 63,
-    "fragment" : "CAST(object('a', '1', 'b', '2') AS OBJECT<b INT, a INT>)"
-  } ]
-}
+Project [cast(object(outer, object(x, 3, y, cast(null as string))) as object<outer:object<y:int,x:int>>) AS CAST(object(outer, object(x, 3, y, CAST(NULL AS STRING))) AS OBJECT<outer: OBJECT<y: INT, x: INT>>)#x]
++- OneRowRelation
+
+
+-- !query
+SELECT CAST(CAST(NULL AS OBJECT<a STRING, b STRING>) AS OBJECT<b INT, a INT>)
+-- !query analysis
+Project [cast(cast(null as object<a:string,b:string>) as object<b:int,a:int>) AS CAST(CAST(NULL AS OBJECT<a: STRING, b: STRING>) AS OBJECT<b: INT, a: INT>)#x]
++- OneRowRelation
+
+
+-- !query
+SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>)
+-- !query analysis
+Project [cast(object(A, 1, b, 2) as object<B:int,a:int>) AS CAST(object(A, 1, b, 2) AS OBJECT<B: INT, a: INT>)#x]
++- OneRowRelation
 
 
 -- !query
@@ -2133,23 +2134,23 @@ SetCommand (spark.sql.caseSensitive,Some(true))
 
 
 -- !query
-SELECT CAST(object('A', '1') AS OBJECT<a INT>)
+SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>)
 -- !query analysis
 org.apache.spark.sql.catalyst.ExtendedAnalysisException
 {
   "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
   "sqlState" : "42K09",
   "messageParameters" : {
-    "sqlExpr" : "\"CAST(object(A, 1) AS OBJECT<a: INT>)\"",
-    "srcType" : "\"OBJECT<A: STRING NOT NULL>\"",
-    "targetType" : "\"OBJECT<a: INT>\""
+    "sqlExpr" : "\"CAST(object(A, 1, b, 2) AS OBJECT<B: INT, a: INT>)\"",
+    "srcType" : "\"OBJECT<A: STRING NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<B: INT, a: INT>\""
   },
   "queryContext" : [ {
     "objectType" : "",
     "objectName" : "",
     "startIndex" : 8,
-    "stopIndex" : 46,
-    "fragment" : "CAST(object('A', '1') AS OBJECT<a INT>)"
+    "stopIndex" : 63,
+    "fragment" : "CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>)"
   } ]
 }
 

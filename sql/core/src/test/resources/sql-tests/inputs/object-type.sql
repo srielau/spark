@@ -290,15 +290,19 @@ ON l.o <=> r.o ORDER BY l.id, r.id;
 SELECT l.id FROM (SELECT id, object('m', map('k', id)) o FROM range(2)) l
 JOIN (SELECT id, object('m', map('k', id)) o FROM range(2)) r ON l.o = r.o;
 
--- Explicit OBJECT casts match names in order and cast values with ordinary explicit rules.
+-- Explicit OBJECT casts match names and cast values with ordinary explicit rules.
 SELECT CAST(object('a', '1', 'b', 2) AS OBJECT<a INT, b BIGINT>);
 SELECT CAST(object('n', object('x', '3')) AS OBJECT<n OBJECT<x INT>>);
 SELECT CAST(object('a', CAST(NULL AS STRING)) AS OBJECT<a INT>);
 SELECT CAST(CAST(NULL AS OBJECT<a STRING>) AS OBJECT<a INT>);
-SELECT CAST(object('A', '1') AS OBJECT<a INT>);
-
--- ASSERT ERROR: reordered, renamed, degree-mismatched, incompatible, and STRUCT/OBJECT casts.
 SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<b INT, a INT>);
+SELECT CAST(
+  object('outer', object('x', '3', 'y', CAST(NULL AS STRING)))
+  AS OBJECT<outer OBJECT<y INT, x INT>>);
+SELECT CAST(CAST(NULL AS OBJECT<a STRING, b STRING>) AS OBJECT<b INT, a INT>);
+SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
+
+-- ASSERT ERROR: renamed, degree-mismatched, incompatible, and STRUCT/OBJECT casts.
 SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT>);
 SELECT CAST(object('a', '1') AS OBJECT<a INT, b INT>);
 SELECT CAST(object('a', array(1)) AS OBJECT<a INT>);
@@ -306,7 +310,7 @@ SELECT CAST(object('a', 1) AS STRUCT<a: INT>);
 SELECT CAST(named_struct('a', 1) AS OBJECT<a INT>);
 
 SET spark.sql.caseSensitive=true;
-SELECT CAST(object('A', '1') AS OBJECT<a INT>);
+SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SET spark.sql.caseSensitive=false;
 
 -- Declared function returns use name-checked positional OBJECT assignment.

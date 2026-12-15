@@ -383,12 +383,12 @@ object Cast extends QueryErrorsBase {
       canCast: (DataType, DataType) => Boolean): Boolean = {
     def hasMatchingObjectShape(from: DataType, to: DataType): Boolean = (from, to) match {
       case (f: SqlObjectType, t: SqlObjectType) =>
-        val resolver = SQLConf.get.resolver
-        f.fields.length == t.fields.length &&
-          f.fields.zip(t.fields).forall { case (fromField, toField) =>
-            resolver(fromField.name, toField.name) &&
-              hasMatchingObjectShape(fromField.dataType, toField.dataType)
+        objectSourceOrdinals(f, t).exists { sourceOrdinals =>
+          sourceOrdinals.zip(t.fields).forall { case (sourceOrdinal, toField) =>
+            val fromField = f.fields(sourceOrdinal)
+            hasMatchingObjectShape(fromField.dataType, toField.dataType)
           }
+        }
       case (_: SqlObjectType, _) | (_, _: SqlObjectType) => false
       case (ArrayType(fromType, _), ArrayType(toType, _)) =>
         hasMatchingObjectShape(fromType, toType)
@@ -404,14 +404,40 @@ object Cast extends QueryErrorsBase {
           !to.existsRecursively(_.isInstanceOf[SqlObjectType])
     }
 
-    def objectToStruct(dataType: DataType): DataType = dataType.transformRecursively {
-      case o: SqlObjectType =>
-        StructType(o.fields.map { field =>
-          field.copy(dataType = objectToStruct(field.dataType))
+    def objectToStruct(from: DataType, to: DataType): DataType = (from, to) match {
+      case (f: SqlObjectType, t: SqlObjectType) =>
+        val sourceOrdinals = objectSourceOrdinals(f, t).get
+        StructType(sourceOrdinals.zip(t.fields).map { case (sourceOrdinal, toField) =>
+          val fromField = f.fields(sourceOrdinal)
+          fromField.copy(dataType = objectToStruct(fromField.dataType, toField.dataType))
         })
+      case (ArrayType(fromType, containsNull), ArrayType(toType, _)) =>
+        ArrayType(objectToStruct(fromType, toType), containsNull)
+      case (MapType(fromKey, fromValue, valueContainsNull), MapType(toKey, toValue, _)) =>
+        MapType(
+          objectToStruct(fromKey, toKey),
+          objectToStruct(fromValue, toValue),
+          valueContainsNull)
+      case (StructType(fromFields), StructType(toFields)) =>
+        StructType(fromFields.zip(toFields).map { case (fromField, toField) =>
+          fromField.copy(dataType = objectToStruct(fromField.dataType, toField.dataType))
+        })
+      case _ => from
     }
 
-    hasMatchingObjectShape(from, to) && canCast(objectToStruct(from), objectToStruct(to))
+    hasMatchingObjectShape(from, to) &&
+      canCast(objectToStruct(from, to), objectToStruct(to, to))
+  }
+
+  private def objectSourceOrdinals(from: SqlObjectType, to: SqlObjectType): Option[Array[Int]] = {
+    val resolver = SQLConf.get.resolver
+    val sourceOrdinals = to.fields.map { toField =>
+      from.fields.indexWhere(fromField => resolver(fromField.name, toField.name))
+    }
+    Option.when(
+      from.fields.length == to.fields.length &&
+        sourceOrdinals.forall(_ >= 0) &&
+        sourceOrdinals.distinct.length == sourceOrdinals.length)(sourceOrdinals)
   }
 
   /**
@@ -1940,17 +1966,26 @@ case class Cast(
     })
   }
 
-  private[this] def castStruct(from: StructType, to: StructType): Any => Any = {
-    val castFuncs: Array[(Any) => Any] = from.fields.zip(to.fields).map {
-      case (fromField, toField) => cast(fromField.dataType, toField.dataType)
+  private[this] def castStruct(
+      from: StructType,
+      to: StructType,
+      sourceOrdinals: Array[Int] = Array.emptyIntArray): Any => Any = {
+    val ordinals = if (sourceOrdinals.isEmpty) from.fields.indices.toArray else sourceOrdinals
+    val castFuncs: Array[(Any) => Any] = ordinals.zip(to.fields).map {
+      case (sourceOrdinal, toField) => cast(from(sourceOrdinal).dataType, toField.dataType)
     }
     // TODO: Could be faster?
     buildCast[InternalRow](_, row => {
-      val newRow = new GenericInternalRow(from.fields.length)
+      val newRow = new GenericInternalRow(to.fields.length)
       var i = 0
-      while (i < row.numFields) {
+      while (i < to.fields.length) {
+        val sourceOrdinal = ordinals(i)
         newRow.update(i,
-          if (row.isNullAt(i)) null else castFuncs(i)(row.get(i, from.apply(i).dataType)))
+          if (row.isNullAt(sourceOrdinal)) {
+            null
+          } else {
+            castFuncs(i)(row.get(sourceOrdinal, from(sourceOrdinal).dataType))
+          })
         i += 1
       }
       newRow
@@ -2001,11 +2036,13 @@ case class Cast(
           castArray(from.asInstanceOf[ArrayType].elementType, array.elementType)
         case map: MapType => castMap(from.asInstanceOf[MapType], map)
         case struct: StructType => castStruct(from.asInstanceOf[StructType], struct)
-        // OBJECT values are struct-shaped rows. Validation matches attributes by name and order.
+        // OBJECT values are struct-shaped rows. Explicit casts select attributes by name.
         case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
+          val fromObject = from.asInstanceOf[SqlObjectType]
           castStruct(
-            StructType(from.asInstanceOf[SqlObjectType].fields),
-            StructType(o.fields))
+            StructType(fromObject.fields),
+            StructType(o.fields),
+            Cast.objectSourceOrdinals(fromObject, o).getOrElse(Array.emptyIntArray))
         case udt: UserDefinedType[_] if udt.acceptsType(from) =>
           identity[Any]
         case ft: FileType if ft.acceptsType(from) =>
@@ -2138,12 +2175,14 @@ case class Cast(
       castArrayCode(from.asInstanceOf[ArrayType].elementType, array.elementType, ctx)
     case map: MapType => castMapCode(from.asInstanceOf[MapType], map, ctx)
     case struct: StructType => castStructCode(from.asInstanceOf[StructType], struct, ctx)
-    // OBJECT values are struct-shaped rows. Validation matches attributes by name and order.
+    // OBJECT values are struct-shaped rows. Explicit casts select attributes by name.
     case o: SqlObjectType if from.isInstanceOf[SqlObjectType] =>
+      val fromObject = from.asInstanceOf[SqlObjectType]
       castStructCode(
-        StructType(from.asInstanceOf[SqlObjectType].fields),
+        StructType(fromObject.fields),
         StructType(o.fields),
-        ctx)
+        ctx,
+        Cast.objectSourceOrdinals(fromObject, o).getOrElse(Array.emptyIntArray))
     case udt: UserDefinedType[_] if udt.acceptsType(from) =>
       (c, evPrim, evNull) => code"$evPrim = $c;"
     case ft: FileType if ft.acceptsType(from) =>
@@ -3256,29 +3295,36 @@ case class Cast(
   }
 
   private[this] def castStructCode(
-      from: StructType, to: StructType, ctx: CodegenContext): CastFunction = {
+      from: StructType,
+      to: StructType,
+      ctx: CodegenContext,
+      sourceOrdinals: Array[Int] = Array.emptyIntArray): CastFunction = {
 
-    val fieldsCasts = from.fields.zip(to.fields).map {
-      case (fromField, toField) => nullSafeCastFunction(fromField.dataType, toField.dataType, ctx)
+    val ordinals = if (sourceOrdinals.isEmpty) from.fields.indices.toArray else sourceOrdinals
+    val fieldsCasts = ordinals.zip(to.fields).map {
+      case (sourceOrdinal, toField) =>
+        nullSafeCastFunction(from(sourceOrdinal).dataType, toField.dataType, ctx)
     }
     val tmpResult = ctx.freshVariable("tmpResult", classOf[GenericInternalRow])
     val rowClass = JavaCode.javaType(classOf[GenericInternalRow])
     val tmpInput = ctx.freshVariable("tmpInput", classOf[InternalRow])
 
     val fieldsEvalCode = fieldsCasts.zipWithIndex.map { case (cast, i) =>
-      val fromFieldPrim = ctx.freshVariable("ffp", from.fields(i).dataType)
+      val sourceOrdinal = ordinals(i)
+      val fromFieldPrim = ctx.freshVariable("ffp", from(sourceOrdinal).dataType)
       val fromFieldNull = ctx.freshVariable("ffn", BooleanType)
       val toFieldPrim = ctx.freshVariable("tfp", to.fields(i).dataType)
       val toFieldNull = ctx.freshVariable("tfn", BooleanType)
-      val fromType = JavaCode.javaType(from.fields(i).dataType)
+      val fromType = JavaCode.javaType(from(sourceOrdinal).dataType)
       val setColumn = CodeGenerator.setColumn(tmpResult, to.fields(i).dataType, i, toFieldPrim)
       code"""
-        boolean $fromFieldNull = $tmpInput.isNullAt($i);
+        boolean $fromFieldNull = $tmpInput.isNullAt($sourceOrdinal);
         if ($fromFieldNull) {
           $tmpResult.setNullAt($i);
         } else {
           $fromType $fromFieldPrim =
-            ${CodeGenerator.getValue(tmpInput, from.fields(i).dataType, i.toString)};
+            ${CodeGenerator.getValue(
+              tmpInput, from(sourceOrdinal).dataType, sourceOrdinal.toString)};
           ${castCode(ctx, fromFieldPrim,
             fromFieldNull, toFieldPrim, toFieldNull, to.fields(i).dataType, cast)}
           if ($toFieldNull) {
