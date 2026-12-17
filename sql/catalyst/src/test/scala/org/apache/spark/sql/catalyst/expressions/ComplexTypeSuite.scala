@@ -1510,6 +1510,70 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     }
   }
 
+  test("SPARK-62170: STRUCT and OBJECT casts preserve time zone semantics") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def explicitCast(input: Expression, to: DataType): Cast = {
+      val cast = Cast(input, to)
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      cast
+    }
+
+    withSQLConf(
+      SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+      SQLConf.CASE_SENSITIVE.key -> "false") {
+      val timestampText = "1970-01-01 00:00:00"
+      val structType =
+        StructType(StructField("TS", StringType) :: StructField("n", LongType) :: Nil)
+      val targetObject =
+        objectType(StructField("n", StringType), StructField("ts", TimestampType))
+      val structToObject =
+        explicitCast(Literal.create(Row(timestampText, 1L), structType), targetObject)
+
+      val sourceObject = objectType(StructField("ts", StringType), StructField("n", LongType))
+      val targetStruct = StructType(
+        StructField("renamedTs", TimestampType) ::
+          StructField("renamedN", StringType) :: Nil)
+      val objectToStruct =
+        explicitCast(Literal.create(Row(timestampText, 1L), sourceObject), targetStruct)
+
+      assert(Cast.needsTimeZone(structType, targetObject))
+      assert(Cast.needsTimeZone(sourceObject, targetStruct))
+      Seq(structToObject, objectToStruct).foreach { cast =>
+        assert(cast.checkInputDataTypes().isSuccess)
+        assert(cast.needsTimeZone)
+        assert(!cast.contextIndependentFoldable)
+      }
+
+      val zones = Seq("UTC" -> 0L, "America/Los_Angeles" -> 28800000000L)
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        val structToObjectByZone = zones.map { case (zoneId, _) =>
+          structToObject.withTimeZone(zoneId).asInstanceOf[Cast]
+        }
+        val objectToStructByZone = zones.map { case (zoneId, _) =>
+          objectToStruct.withTimeZone(zoneId).asInstanceOf[Cast]
+        }
+        assert(structToObjectByZone.forall(_.needsTimeZone))
+        assert(
+          structToObjectByZone.head.canonicalized !=
+            structToObjectByZone.last.canonicalized)
+        assert(
+          objectToStructByZone.head.canonicalized !=
+            objectToStructByZone.last.canonicalized)
+
+        zones.foreach { case (zoneId, timestampMicros) =>
+          withSQLConf(SQLConf.SESSION_LOCAL_TIMEZONE.key -> zoneId) {
+            checkEvaluation(
+              structToObject,
+              InternalRow(UTF8String.fromString("1"), timestampMicros))
+            checkEvaluation(
+              objectToStruct,
+              InternalRow(timestampMicros, UTF8String.fromString("1")))
+          }
+        }
+      }
+    }
+  }
+
   test("SPARK-62160: OBJECT casts report time zone dependence") {
     val from = SqlObjectType(Array(StructField("d", DateType)))
     val to = SqlObjectType(Array(StructField("d", TimestampType)))

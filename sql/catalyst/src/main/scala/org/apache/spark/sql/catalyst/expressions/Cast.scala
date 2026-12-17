@@ -692,7 +692,13 @@ object Cast extends QueryErrorsBase {
    * A cast to STRING is zone-dependent whenever one of those timestamps, or a VARIANT, appears
    * anywhere in the source type, including under ARRAY/MAP/STRUCT.
    */
-  def needsTimeZone(from: DataType, to: DataType): Boolean = (from, to) match {
+  def needsTimeZone(from: DataType, to: DataType): Boolean =
+    needsTimeZone(from, to, None)
+
+  private def needsTimeZone(
+      from: DataType,
+      to: DataType,
+      analyzedSourceOrdinals: Option[ObjectSourceOrdinals]): Boolean = (from, to) match {
     case (VariantType, _) => true
     case (_: StringType, TimestampType) => true
     case (TimestampType, _: StringType) => true
@@ -731,20 +737,38 @@ object Cast extends QueryErrorsBase {
     case (TimestampType, _: TimeType) => true
     case (_: TimeType, _: TimestampLTZNanosType) => true
     case (_: TimestampLTZNanosType, _: TimeType) => true
-    case (ArrayType(fromType, _), ArrayType(toType, _)) => needsTimeZone(fromType, toType)
+    case (ArrayType(fromType, _), ArrayType(toType, _)) =>
+      needsTimeZone(fromType, toType, analyzedSourceOrdinals)
     case (MapType(fromKey, fromValue, _), MapType(toKey, toValue, _)) =>
-      needsTimeZone(fromKey, toKey) || needsTimeZone(fromValue, toValue)
+      needsTimeZone(fromKey, toKey, analyzedSourceOrdinals) ||
+        needsTimeZone(fromValue, toValue, analyzedSourceOrdinals)
+    case (from: StructType, to: SqlObjectType) =>
+      val sourceOrdinals = analyzedSourceOrdinals match {
+        case Some(ordinals) => ordinals.get((from, to))
+        case None => objectSourceOrdinals(from.fields, to)
+      }
+      sourceOrdinals.exists(_.zip(to.fields).exists { case (sourceOrdinal, toField) =>
+        needsTimeZone(from(sourceOrdinal).dataType, toField.dataType, analyzedSourceOrdinals)
+      })
+    case (from: SqlObjectType, to: StructType) =>
+      from.fields.length == to.fields.length &&
+        from.fields.zip(to.fields).exists { case (fromField, toField) =>
+          needsTimeZone(fromField.dataType, toField.dataType, analyzedSourceOrdinals)
+        }
     case (StructType(fromFields), StructType(toFields)) =>
       fromFields.length == toFields.length &&
         fromFields.zip(toFields).exists {
           case (fromField, toField) =>
-            needsTimeZone(fromField.dataType, toField.dataType)
+            needsTimeZone(fromField.dataType, toField.dataType, analyzedSourceOrdinals)
         }
     case (from: SqlObjectType, to: SqlObjectType) =>
       from.fields.length == to.fields.length &&
-        from.fields.zip(to.fields).exists { case (f, t) => needsTimeZone(f.dataType, t.dataType) }
+        from.fields.zip(to.fields).exists { case (f, t) =>
+          needsTimeZone(f.dataType, t.dataType, analyzedSourceOrdinals)
+        }
     // A struct casts to a FILE field by field, as to a struct of the public FILE fields.
-    case (s: StructType, _: FileType) => needsTimeZone(s, StructType(FileType.PUBLIC_FIELDS))
+    case (s: StructType, _: FileType) =>
+      needsTimeZone(s, StructType(FileType.PUBLIC_FIELDS), analyzedSourceOrdinals)
     // `castToString` recurses into ARRAY/MAP/STRUCT and formats each LTZ or VARIANT leaf with
     // `zoneId`, while the complex-to-complex cases above only match a target of the same shape.
     case (from, _: StringType) => from.existsRecursively(needsTimeZoneToString)
@@ -1199,7 +1223,7 @@ case class Cast(
   }
 
   override def contextIndependentFoldable: Boolean = {
-    child.contextIndependentFoldable && !Cast.needsTimeZone(child.dataType, dataType) &&
+    child.contextIndependentFoldable && !needsTimeZone &&
       specialDatetimeValue.isEmpty
   }
 
@@ -1342,7 +1366,8 @@ case class Cast(
     timeZoneId,
     zoneId)
 
-  def needsTimeZone: Boolean = Cast.needsTimeZone(child.dataType, dataType)
+  def needsTimeZone: Boolean =
+    Cast.needsTimeZone(child.dataType, dataType, analyzedObjectSourceOrdinals)
 
   // [[func]] assumes the input is no longer null because eval already does the null check.
   @inline protected[this] def buildCast[T](a: Any, func: T => Any): Any = func(a.asInstanceOf[T])
