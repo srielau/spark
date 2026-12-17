@@ -762,10 +762,16 @@ object Cast extends QueryErrorsBase {
             needsTimeZone(fromField.dataType, toField.dataType, analyzedSourceOrdinals)
         }
     case (from: SqlObjectType, to: SqlObjectType) =>
-      from.fields.length == to.fields.length &&
-        from.fields.zip(to.fields).exists { case (f, t) =>
-          needsTimeZone(f.dataType, t.dataType, analyzedSourceOrdinals)
-        }
+      val sourceOrdinals = analyzedSourceOrdinals match {
+        case Some(ordinals) => ordinals.get((from, to))
+        case None => objectSourceOrdinals(from.fields, to)
+      }
+      sourceOrdinals.exists(_.zip(to.fields).exists { case (sourceOrdinal, toField) =>
+        needsTimeZone(
+          from.fields(sourceOrdinal).dataType,
+          toField.dataType,
+          analyzedSourceOrdinals)
+      })
     // A struct casts to a FILE field by field, as to a struct of the public FILE fields.
     case (s: StructType, _: FileType) =>
       needsTimeZone(s, StructType(FileType.PUBLIC_FIELDS), analyzedSourceOrdinals)

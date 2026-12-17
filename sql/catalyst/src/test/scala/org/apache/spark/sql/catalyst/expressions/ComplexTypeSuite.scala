@@ -1529,16 +1529,19 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       val structToObject =
         explicitCast(Literal.create(Row(timestampText, 1L), structType), targetObject)
 
-      val sourceObject = objectType(StructField("ts", StringType), StructField("n", LongType))
+      val sourceObject = objectType(StructField("TS", StringType), StructField("n", LongType))
       val targetStruct = StructType(
         StructField("renamedTs", TimestampType) ::
           StructField("renamedN", StringType) :: Nil)
       val objectToStruct =
         explicitCast(Literal.create(Row(timestampText, 1L), sourceObject), targetStruct)
+      val objectToObject =
+        explicitCast(Literal.create(Row(timestampText, 1L), sourceObject), targetObject)
 
       assert(Cast.needsTimeZone(structType, targetObject))
       assert(Cast.needsTimeZone(sourceObject, targetStruct))
-      Seq(structToObject, objectToStruct).foreach { cast =>
+      assert(Cast.needsTimeZone(sourceObject, targetObject))
+      Seq(structToObject, objectToStruct, objectToObject).foreach { cast =>
         assert(cast.checkInputDataTypes().isSuccess)
         assert(cast.needsTimeZone)
         assert(!cast.contextIndependentFoldable)
@@ -1552,13 +1555,20 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
         val objectToStructByZone = zones.map { case (zoneId, _) =>
           objectToStruct.withTimeZone(zoneId).asInstanceOf[Cast]
         }
+        val objectToObjectByZone = zones.map { case (zoneId, _) =>
+          objectToObject.withTimeZone(zoneId).asInstanceOf[Cast]
+        }
         assert(structToObjectByZone.forall(_.needsTimeZone))
+        assert(objectToObjectByZone.forall(_.needsTimeZone))
         assert(
           structToObjectByZone.head.canonicalized !=
             structToObjectByZone.last.canonicalized)
         assert(
           objectToStructByZone.head.canonicalized !=
             objectToStructByZone.last.canonicalized)
+        assert(
+          objectToObjectByZone.head.canonicalized !=
+            objectToObjectByZone.last.canonicalized)
 
         zones.foreach { case (zoneId, timestampMicros) =>
           withSQLConf(SQLConf.SESSION_LOCAL_TIMEZONE.key -> zoneId) {
@@ -1568,6 +1578,9 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
             checkEvaluation(
               objectToStruct,
               InternalRow(timestampMicros, UTF8String.fromString("1")))
+            checkEvaluation(
+              objectToObject,
+              InternalRow(UTF8String.fromString("1"), timestampMicros))
           }
         }
       }
