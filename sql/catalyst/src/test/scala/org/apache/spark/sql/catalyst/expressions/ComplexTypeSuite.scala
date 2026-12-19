@@ -1366,22 +1366,23 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
       val message = s"Missing analyzed source ordinals for OBJECT cast from $from to $to."
 
       Seq(Cast.USER_SPECIFIED_CAST, Cast.RECOLORED_USER_CAST).foreach { tag =>
-        val cast = Cast(input, to)
-        cast.setTagValue(tag, ())
-        assert(cast.checkInputDataTypes().isSuccess)
-        val rebuilt = cast.copy()
-        rebuilt.setTagValue(tag, ())
+        Seq(Cast(input, to), Cast(input, to, evalMode = EvalMode.TRY)).foreach { cast =>
+          cast.setTagValue(tag, ())
+          assert(cast.checkInputDataTypes().isSuccess)
+          val rebuilt = cast.copy()
+          rebuilt.setTagValue(tag, ())
 
-        checkError(
-          exception = intercept[SparkException](rebuilt.eval(EmptyRow)),
-          condition = "INTERNAL_ERROR",
-          parameters = Map("message" -> message))
-        checkError(
-          exception = intercept[SparkException] {
-            GenerateUnsafeProjection.generate(Seq(rebuilt)).apply(EmptyRow)
-          },
-          condition = "INTERNAL_ERROR",
-          parameters = Map("message" -> message))
+          checkError(
+            exception = intercept[SparkException](rebuilt.eval(EmptyRow)),
+            condition = "INTERNAL_ERROR",
+            parameters = Map("message" -> message))
+          checkError(
+            exception = intercept[SparkException] {
+              GenerateUnsafeProjection.generate(Seq(rebuilt)).apply(EmptyRow)
+            },
+            condition = "INTERNAL_ERROR",
+            parameters = Map("message" -> message))
+        }
       }
     }
   }

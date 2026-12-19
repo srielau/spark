@@ -2233,16 +2233,16 @@ case class Cast(
   }
 
   private def cast(from: DataType, to: DataType): Any => Any = {
+    val castFunc = castInternal(from, to)
     if (!isTryCast || canUseLegacyCastForTryCast) {
-      castInternal(from, to)
-    } else {
-      (input: Any) =>
-        try {
-          castInternal(from, to)(input)
-        } catch {
-          case _: Exception =>
-            null
-        }
+      castFunc
+    } else { (input: Any) =>
+      try {
+        castFunc(input)
+      } catch {
+        case _: Exception =>
+          null
+      }
     }
   }
 
