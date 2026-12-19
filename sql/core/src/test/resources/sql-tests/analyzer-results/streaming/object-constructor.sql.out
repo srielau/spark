@@ -60,6 +60,56 @@ Sort [id#x ASC NULLS FIRST], true
 
 
 -- !query
+DROP TABLE IF EXISTS streaming_sql_object_add_fields_sink
+-- !query analysis
+DropTable true, false
++- ResolvedIdentifier V2SessionCatalog(spark_catalog), default.streaming_sql_object_add_fields_sink
+
+
+-- !query
+CREATE TABLE streaming_sql_object_add_fields_sink
+  (id INT, original INT, added INT) USING parquet
+-- !query analysis
+CreateDataSourceTableCommand `spark_catalog`.`default`.`streaming_sql_object_add_fields_sink`, false
+
+
+-- !query
+CREATE FLOW streaming_sql_object_add_fields_flow AS
+INSERT INTO streaming_sql_object_add_fields_sink BY NAME
+SELECT
+  id,
+  CAST(object('id', id) AS OBJECT<added INT, id INT> ADD FIELDS).id AS original,
+  CAST(object('id', id) AS OBJECT<added INT, id INT> ADD FIELDS).added AS added
+FROM STREAM(streaming_sql_object_constructor_source)
+-- !query analysis
+~Project [id#x, cast(object(id, id#x) as object<added:int,id:int> ADD FIELDS).id AS original#x, cast(object(id, id#x) as object<added:int,id:int> ADD FIELDS).added AS added#x]
++- ~SubqueryAlias spark_catalog.default.streaming_sql_object_constructor_source
+   +- StreamingRelation FileSource[file:[not included in comparison]/{warehouse_dir}/streaming_sql_object_constructor_source], [id#x], name=<Unassigned>
+
+
+-- !query
+REFRESH FLOW streaming_sql_object_add_fields_flow
+-- !query analysis
+
+
+
+-- !query
+SELECT * FROM streaming_sql_object_add_fields_sink ORDER BY id
+-- !query analysis
+Sort [id#x ASC NULLS FIRST], true
++- Project [id#x, original#x, added#x]
+   +- SubqueryAlias spark_catalog.default.streaming_sql_object_add_fields_sink
+      +- Relation spark_catalog.default.streaming_sql_object_add_fields_sink[id#x,original#x,added#x] parquet
+
+
+-- !query
+DROP TABLE streaming_sql_object_add_fields_sink
+-- !query analysis
+DropTable false, false
++- ResolvedIdentifier V2SessionCatalog(spark_catalog), default.streaming_sql_object_add_fields_sink
+
+
+-- !query
 DROP TABLE IF EXISTS streaming_sql_object_join_sink
 -- !query analysis
 DropTable true, false

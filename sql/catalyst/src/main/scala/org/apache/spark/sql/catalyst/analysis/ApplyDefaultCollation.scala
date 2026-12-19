@@ -401,7 +401,7 @@ object ApplyDefaultCollation extends Rule[LogicalPlan] {
 
     case cast: Cast if hasDefaultStringCharOrVarcharType(cast.dataType) &&
       cast.containsTag(Cast.USER_SPECIFIED_CAST) =>
-      collation => cast.copy(dataType =
+      collation => cast.copyObjectCast(dataType =
         replaceDefaultStringCharAndVarcharTypes(cast.dataType, collation))
 
     case Literal(value, dt) if hasDefaultStringCharOrVarcharType(dt) =>
@@ -443,7 +443,7 @@ object ApplyDefaultCollation extends Rule[LogicalPlan] {
       // USER_SPECIFIED_CAST, which would change auto-generated column names; mark a user cast with
       // RECOLORED_USER_CAST instead.
       case cast @ Cast(e: DefaultStringProducingExpression, dt, _, _) if newType == dt =>
-        val rebuilt = cast.copy(child = e.withNewChildren(e.children.map(inner)))
+        val rebuilt = cast.copyObjectCast(child = e.withNewChildren(e.children.map(inner)))
         if (cast.containsTag(Cast.USER_SPECIFIED_CAST) ||
             cast.containsTag(Cast.RECOLORED_USER_CAST)) {
           rebuilt.setTagValue(Cast.RECOLORED_USER_CAST, ())

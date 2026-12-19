@@ -101,7 +101,7 @@ class TimezoneAwareExpressionResolver(expressionResolver: ExpressionResolver)
   private def tryCollapseCast(cast: Cast, defaultCollation: String): Cast = {
     cast.child match {
       case childCast: Cast if shouldCollapseInnerCast(cast, defaultCollation) =>
-        cast.copy(child = childCast.child)
+        cast.copyObjectCast(child = childCast.child)
       case _ =>
         cast
     }

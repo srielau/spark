@@ -81,7 +81,8 @@ object DefaultCollationTypeCoercion {
         newLiteral
       case cast: Cast if shouldApplyCollationToCast(cast) =>
         val newCast =
-          cast.copy(dataType = replaceDefaultStringType(cast.dataType, collatedStringType))
+          cast.copyObjectCast(
+            dataType = replaceDefaultStringType(cast.dataType, collatedStringType))
         newCast.copyTagsFrom(cast)
         newCast
       case _ => expression

@@ -318,6 +318,15 @@ SELECT CAST(
   CAST(named_struct('a', '1', 'b', '2') AS OBJECT<a INT, b INT>)
   AS STRUCT<a: BIGINT, b: BIGINT>);
 
+-- ADD FIELDS preserves by-name OBJECT mapping and fills nullable target-only attributes with NULL.
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<c STRING, b INT, a INT> ADD FIELDS);
+SELECT CAST(named_struct('a', '1', 'b', '2')
+  AS OBJECT<c INT, b INT, a INT> ADD FIELDS);
+SELECT CAST(
+  object('outer', named_struct('x', '3'))
+  AS OBJECT<outer OBJECT<y INT, x INT>, z INT> ADD FIELDS);
+SELECT CAST(CAST(NULL AS OBJECT<a STRING>) AS OBJECT<b INT, a INT> ADD FIELDS);
+
 -- TRY_CAST preserves the OBJECT shape and nulls only failing attributes.
 SELECT TRY_CAST(object('a', 'bad', 'b', '2') AS OBJECT<a INT, b INT>);
 SELECT TRY_CAST(object('a', 'bad', 'b', '2') AS OBJECT<b INT, a INT>);
@@ -346,14 +355,21 @@ SELECT TRY_CAST(named_struct('a', '1') AS OBJECT<b INT>);
 SELECT TRY_CAST(object('a', '1') AS STRUCT<a: INT, b: INT>);
 SELECT TRY_CAST(object('a', array(1)) AS STRUCT<a: INT>);
 SELECT TRY_CAST(object('a', '1') AS OBJECT<a INT NOT NULL>);
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT> ADD FIELDS);
+SELECT CAST(object('a', '1') AS OBJECT<a INT, b INT NOT NULL> ADD FIELDS);
+SELECT CAST(object('a', array(1)) AS OBJECT<a INT, b INT> ADD FIELDS);
+SELECT TRY_CAST(object('a', '1') AS OBJECT<a INT, b INT> ADD FIELDS);
+SELECT CAST(object('a', '1') AS STRUCT<a: INT, b: INT> ADD FIELDS);
 
 SET spark.sql.caseSensitive=true;
 SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT CAST(named_struct('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT TRY_CAST(object('A', 'bad', 'b', '2') AS OBJECT<B INT, a INT>);
+SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS);
 SET spark.sql.caseSensitive=false;
 SELECT CAST(named_struct('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT TRY_CAST(object('A', 'bad', 'b', '2') AS OBJECT<B INT, a INT>);
+SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS);
 
 -- Declared function returns use name-checked positional OBJECT assignment.
 SET spark.sql.caseSensitive=false;

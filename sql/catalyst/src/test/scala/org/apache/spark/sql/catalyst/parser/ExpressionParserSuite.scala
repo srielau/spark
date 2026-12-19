@@ -473,6 +473,23 @@ class ExpressionParserSuite extends AnalysisTest {
     }
   }
 
+  test("SPARK-62172: CAST to OBJECT with ADD FIELDS") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val cast = defaultParser
+        .parseExpression("cast(a as object<b int, a int> add fields)")
+        .asInstanceOf[Cast]
+      assert(cast.hasAddFields)
+      assert(cast.sql.endsWith(" ADD FIELDS)"))
+      assert(cast.toString.endsWith(" ADD FIELDS)"))
+
+      Seq(
+        "try_cast(a as object<a int> add fields)",
+        "cast(a as struct<a: int> add fields)",
+        "cast(a as object<a int> rename fields)",
+        "cast(a as object<a int> add fields rename fields)").foreach(parseException)
+    }
+  }
+
   test("SPARK-57164: CAST / TRY_CAST to nanos timestamp types") {
     import org.apache.spark.sql.catalyst.util.TimestampNanosTestUtils.foreachNanosPrecision
     withSQLConf(SQLConf.TIMESTAMP_NANOS_TYPES_ENABLED.key -> "true") {

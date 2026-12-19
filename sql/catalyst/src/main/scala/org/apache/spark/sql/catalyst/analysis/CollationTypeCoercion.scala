@@ -132,7 +132,7 @@ object CollationTypeCoercion extends SQLConfHelper {
           case cast: Cast if stringConstraintChanged(cast.dataType, newDataType) =>
             Cast(cast, newDataType, timeZoneId = Some(conf.sessionLocalTimeZone))
           case cast: Cast =>
-            val retargeted = cast.copy(dataType = newDataType)
+            val retargeted = cast.copyObjectCast(dataType = newDataType)
             if (cast.containsTag(Cast.USER_SPECIFIED_CAST)) {
               retargeted.setTagValue(Cast.USER_SPECIFIED_CAST, ())
             }

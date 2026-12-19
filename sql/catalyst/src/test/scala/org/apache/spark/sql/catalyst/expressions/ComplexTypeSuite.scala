@@ -1621,6 +1621,118 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     }
   }
 
+  test("SPARK-62172: explicit OBJECT cast ADD FIELDS") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def addFieldsCast(input: Expression, to: DataType): Cast = {
+      val cast = Cast(input, to, ansiEnabled = true)
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      cast.setAddFields()
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val source = objectType(StructField("a", StringType), StructField("b", StringType))
+      val input = Literal.create(Row("1", "2"), source)
+      val same = objectType(StructField("a", IntegerType), StructField("b", IntegerType))
+      val superset = objectType(
+        StructField("c", IntegerType),
+        StructField("b", IntegerType),
+        StructField("a", IntegerType))
+
+      val sameCast = addFieldsCast(input, same)
+      assert(sameCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(sameCast, Row(1, 2))
+
+      val supersetCast = addFieldsCast(input, superset)
+      assert(supersetCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(supersetCast, Row(null, 2, 1))
+      checkEvaluation(addFieldsCast(Literal.create(Row(null, "2"), source), superset),
+        Row(null, 2, null))
+      checkEvaluation(addFieldsCast(Literal.create(null, source), superset), null)
+
+      val structSource = StructType(
+        StructField("a", StringType) :: StructField("b", StringType) :: Nil)
+      val structCast = addFieldsCast(Literal.create(Row("1", "2"), structSource), superset)
+      assert(structCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(structCast, Row(null, 2, 1))
+
+      val nestedSource = objectType(StructField(
+        "outer",
+        StructType(StructField("x", StringType) :: Nil)))
+      val nestedTarget = objectType(
+        StructField(
+          "outer",
+          objectType(StructField("y", IntegerType), StructField("x", IntegerType))),
+        StructField("z", IntegerType))
+      val nestedCast = addFieldsCast(
+        Literal.create(Row(Row("3")), nestedSource),
+        nestedTarget)
+      assert(nestedCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(nestedCast, Row(Row(null, 3), null))
+
+      assert(Cast(input, superset).checkInputDataTypes().isFailure)
+      Seq(
+        objectType(StructField("a", IntegerType)),
+        objectType(
+          StructField("b", IntegerType),
+          StructField("a", IntegerType),
+          StructField("c", IntegerType, nullable = false)),
+        objectType(
+          StructField("b", ArrayType(IntegerType)),
+          StructField("a", IntegerType)))
+        .foreach { target =>
+          assert(addFieldsCast(input, target).checkInputDataTypes().isFailure)
+        }
+
+      val tryCast = Cast(input, superset, evalMode = EvalMode.TRY).setAddFields()
+      tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      assert(tryCast.checkInputDataTypes().isFailure)
+      assert(
+        addFieldsCast(input, StructType(StructField("a", IntegerType) :: Nil))
+          .checkInputDataTypes()
+          .isFailure)
+
+      val upper = objectType(StructField("A", StringType))
+      val lowerSuperset = objectType(StructField("a", IntegerType), StructField("b", IntegerType))
+      val caseCast = withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        val cast = addFieldsCast(Literal.create(Row("4"), upper), lowerSuperset)
+        assert(cast.checkInputDataTypes().isSuccess)
+        cast.withNewChildren(Seq(KnownNotNull(cast.child))).asInstanceOf[Cast]
+      }
+      assert(caseCast.hasAddFields)
+      assert(caseCast.canonicalized.asInstanceOf[Cast].hasAddFields)
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        checkEvaluation(caseCast, Row(4, null))
+        assert(
+          addFieldsCast(Literal.create(Row("4"), upper), lowerSuperset)
+            .checkInputDataTypes()
+            .isFailure)
+      }
+      val ambiguous = withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        objectType(StructField("A", StringType), StructField("a", StringType))
+      }
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        assert(
+          addFieldsCast(Literal.create(Row("4", "5"), ambiguous), lowerSuperset)
+            .checkInputDataTypes()
+            .isFailure)
+      }
+
+      val timestampSource = objectType(StructField("ts", StringType))
+      val timestampTarget = objectType(
+        StructField("extra", IntegerType), StructField("ts", TimestampType))
+      val timestampCast = addFieldsCast(
+        Literal.create(Row("1970-01-01 00:00:00"), timestampSource),
+        timestampTarget)
+      assert(timestampCast.checkInputDataTypes().isSuccess)
+      Seq("UTC" -> 0L, "America/Los_Angeles" -> 28800000000L).foreach {
+        case (zoneId, expected) =>
+          val zoned = timestampCast.withTimeZone(zoneId).asInstanceOf[Cast]
+          assert(zoned.hasAddFields)
+          checkEvaluation(zoned, Row(null, expected))
+      }
+    }
+  }
+
   test("SPARK-62170: STRUCT and OBJECT casts preserve time zone semantics") {
     def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
     def explicitCast(input: Expression, to: DataType): Cast = {

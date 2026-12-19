@@ -68,6 +68,62 @@ struct<id:int,shape:string>
 
 
 -- !query
+DROP TABLE IF EXISTS streaming_sql_object_add_fields_sink
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+CREATE TABLE streaming_sql_object_add_fields_sink
+  (id INT, original INT, added INT) USING parquet
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+CREATE FLOW streaming_sql_object_add_fields_flow AS
+INSERT INTO streaming_sql_object_add_fields_sink BY NAME
+SELECT
+  id,
+  CAST(object('id', id) AS OBJECT<added INT, id INT> ADD FIELDS).id AS original,
+  CAST(object('id', id) AS OBJECT<added INT, id INT> ADD FIELDS).added AS added
+FROM STREAM(streaming_sql_object_constructor_source)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+REFRESH FLOW streaming_sql_object_add_fields_flow
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT * FROM streaming_sql_object_add_fields_sink ORDER BY id
+-- !query schema
+struct<id:int,original:int,added:int>
+-- !query output
+1	1	NULL
+2	2	NULL
+
+
+-- !query
+DROP TABLE streaming_sql_object_add_fields_sink
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
 DROP TABLE IF EXISTS streaming_sql_object_join_sink
 -- !query schema
 struct<>

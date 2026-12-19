@@ -2288,6 +2288,41 @@ struct<CAST(named_struct(a, 1, b, 2) AS OBJECT<a: INT, b: INT>):struct<a:bigint,
 
 
 -- !query
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<c STRING, b INT, a INT> ADD FIELDS)
+-- !query schema
+struct<CAST(object(a, 1, b, 2) AS OBJECT<c: STRING, b: INT, a: INT> ADD FIELDS):object<c:string,b:int,a:int>>
+-- !query output
+{"c":null,"b":2,"a":1}
+
+
+-- !query
+SELECT CAST(named_struct('a', '1', 'b', '2')
+  AS OBJECT<c INT, b INT, a INT> ADD FIELDS)
+-- !query schema
+struct<CAST(named_struct(a, 1, b, 2) AS OBJECT<c: INT, b: INT, a: INT> ADD FIELDS):object<c:int,b:int,a:int>>
+-- !query output
+{"c":null,"b":2,"a":1}
+
+
+-- !query
+SELECT CAST(
+  object('outer', named_struct('x', '3'))
+  AS OBJECT<outer OBJECT<y INT, x INT>, z INT> ADD FIELDS)
+-- !query schema
+struct<CAST(object(outer, named_struct(x, 3)) AS OBJECT<outer: OBJECT<y: INT, x: INT>, z: INT> ADD FIELDS):object<outer:object<y:int,x:int>,z:int>>
+-- !query output
+{"outer":{"y":null,"x":3},"z":null}
+
+
+-- !query
+SELECT CAST(CAST(NULL AS OBJECT<a STRING>) AS OBJECT<b INT, a INT> ADD FIELDS)
+-- !query schema
+struct<CAST(CAST(NULL AS OBJECT<a: STRING>) AS OBJECT<b: INT, a: INT> ADD FIELDS):object<b:int,a:int>>
+-- !query output
+NULL
+
+
+-- !query
 SELECT TRY_CAST(object('a', 'bad', 'b', '2') AS OBJECT<a INT, b INT>)
 -- !query schema
 struct<TRY_CAST(object(a, bad, b, 2) AS OBJECT<a: INT, b: INT>):object<a:int,b:int>>
@@ -2691,6 +2726,120 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT> ADD FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, 1, b, 2) AS OBJECT<a: INT, c: INT> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<a: STRING NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, c: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 74,
+    "fragment" : "CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS OBJECT<a INT, b INT NOT NULL> ADD FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, 1) AS OBJECT<a: INT, b: INT NOT NULL> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<a: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, b: INT NOT NULL>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 73,
+    "fragment" : "CAST(object('a', '1') AS OBJECT<a INT, b INT NOT NULL> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', array(1)) AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, array(1)) AS OBJECT<a: INT, b: INT> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<a: ARRAY<INT> NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, b: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 69,
+    "fragment" : "CAST(object('a', array(1)) AS OBJECT<a INT, b INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT TRY_CAST(object('a', '1') AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "_LEGACY_ERROR_TEMP_0035",
+  "messageParameters" : {
+    "message" : "ADD FIELDS is not supported for TRY_CAST"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 68,
+    "fragment" : "TRY_CAST(object('a', '1') AS OBJECT<a INT, b INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS STRUCT<a: INT, b: INT> ADD FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "_LEGACY_ERROR_TEMP_0035",
+  "messageParameters" : {
+    "message" : "ADD FIELDS is only supported for OBJECT targets"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 66,
+    "fragment" : "CAST(object('a', '1') AS STRUCT<a: INT, b: INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
 SET spark.sql.caseSensitive=true
 -- !query schema
 struct<key:string,value:string>
@@ -2771,6 +2920,30 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(A, 1) AS OBJECT<a: INT, b: INT> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<A: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, b: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 64,
+    "fragment" : "CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
 SET spark.sql.caseSensitive=false
 -- !query schema
 struct<key:string,value:string>
@@ -2792,6 +2965,14 @@ SELECT TRY_CAST(object('A', 'bad', 'b', '2') AS OBJECT<B INT, a INT>)
 struct<TRY_CAST(object(A, bad, b, 2) AS OBJECT<B: INT, a: INT>):object<B:int,a:int>>
 -- !query output
 {"B":2,"a":null}
+
+
+-- !query
+SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query schema
+struct<CAST(object(A, 1) AS OBJECT<a: INT, b: INT> ADD FIELDS):object<a:int,b:int>>
+-- !query output
+{"a":1,"b":null}
 
 
 -- !query

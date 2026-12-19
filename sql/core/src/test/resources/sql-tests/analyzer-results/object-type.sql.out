@@ -2080,6 +2080,37 @@ Project [cast(cast(named_struct(a, 1, b, 2) as object<a:int,b:int>) as struct<a:
 
 
 -- !query
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<c STRING, b INT, a INT> ADD FIELDS)
+-- !query analysis
+Project [cast(object(a, 1, b, 2) as object<c:string,b:int,a:int> ADD FIELDS) AS CAST(object(a, 1, b, 2) AS OBJECT<c: STRING, b: INT, a: INT> ADD FIELDS)#x]
++- OneRowRelation
+
+
+-- !query
+SELECT CAST(named_struct('a', '1', 'b', '2')
+  AS OBJECT<c INT, b INT, a INT> ADD FIELDS)
+-- !query analysis
+Project [cast(named_struct(a, 1, b, 2) as object<c:int,b:int,a:int> ADD FIELDS) AS CAST(named_struct(a, 1, b, 2) AS OBJECT<c: INT, b: INT, a: INT> ADD FIELDS)#x]
++- OneRowRelation
+
+
+-- !query
+SELECT CAST(
+  object('outer', named_struct('x', '3'))
+  AS OBJECT<outer OBJECT<y INT, x INT>, z INT> ADD FIELDS)
+-- !query analysis
+Project [cast(object(outer, named_struct(x, 3)) as object<outer:object<y:int,x:int>,z:int> ADD FIELDS) AS CAST(object(outer, named_struct(x, 3)) AS OBJECT<outer: OBJECT<y: INT, x: INT>, z: INT> ADD FIELDS)#x]
++- OneRowRelation
+
+
+-- !query
+SELECT CAST(CAST(NULL AS OBJECT<a STRING>) AS OBJECT<b INT, a INT> ADD FIELDS)
+-- !query analysis
+Project [cast(cast(null as object<a:string>) as object<b:int,a:int> ADD FIELDS) AS CAST(CAST(NULL AS OBJECT<a: STRING>) AS OBJECT<b: INT, a: INT> ADD FIELDS)#x]
++- OneRowRelation
+
+
+-- !query
 SELECT TRY_CAST(object('a', 'bad', 'b', '2') AS OBJECT<a INT, b INT>)
 -- !query analysis
 Project [try_cast(object(a, bad, b, 2) as object<a:int,b:int>) AS TRY_CAST(object(a, bad, b, 2) AS OBJECT<a: INT, b: INT>)#x]
@@ -2431,6 +2462,110 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT> ADD FIELDS)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, 1, b, 2) AS OBJECT<a: INT, c: INT> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<a: STRING NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, c: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 74,
+    "fragment" : "CAST(object('a', '1', 'b', '2') AS OBJECT<a INT, c INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS OBJECT<a INT, b INT NOT NULL> ADD FIELDS)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, 1) AS OBJECT<a: INT, b: INT NOT NULL> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<a: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, b: INT NOT NULL>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 73,
+    "fragment" : "CAST(object('a', '1') AS OBJECT<a INT, b INT NOT NULL> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', array(1)) AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, array(1)) AS OBJECT<a: INT, b: INT> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<a: ARRAY<INT> NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, b: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 69,
+    "fragment" : "CAST(object('a', array(1)) AS OBJECT<a INT, b INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT TRY_CAST(object('a', '1') AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query analysis
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "_LEGACY_ERROR_TEMP_0035",
+  "messageParameters" : {
+    "message" : "ADD FIELDS is not supported for TRY_CAST"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 68,
+    "fragment" : "TRY_CAST(object('a', '1') AS OBJECT<a INT, b INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS STRUCT<a: INT, b: INT> ADD FIELDS)
+-- !query analysis
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "_LEGACY_ERROR_TEMP_0035",
+  "messageParameters" : {
+    "message" : "ADD FIELDS is only supported for OBJECT targets"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 66,
+    "fragment" : "CAST(object('a', '1') AS STRUCT<a: INT, b: INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
 SET spark.sql.caseSensitive=true
 -- !query analysis
 SetCommand (spark.sql.caseSensitive,Some(true))
@@ -2503,6 +2638,28 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(A, 1) AS OBJECT<a: INT, b: INT> ADD FIELDS)\"",
+    "srcType" : "\"OBJECT<A: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: INT, b: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 64,
+    "fragment" : "CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS)"
+  } ]
+}
+
+
+-- !query
 SET spark.sql.caseSensitive=false
 -- !query analysis
 SetCommand (spark.sql.caseSensitive,Some(false))
@@ -2519,6 +2676,13 @@ Project [cast(named_struct(A, 1, b, 2) as object<B:int,a:int>) AS CAST(named_str
 SELECT TRY_CAST(object('A', 'bad', 'b', '2') AS OBJECT<B INT, a INT>)
 -- !query analysis
 Project [try_cast(object(A, bad, b, 2) as object<B:int,a:int>) AS TRY_CAST(object(A, bad, b, 2) AS OBJECT<B: INT, a: INT>)#x]
++- OneRowRelation
+
+
+-- !query
+SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS)
+-- !query analysis
+Project [cast(object(A, 1) as object<a:int,b:int> ADD FIELDS) AS CAST(object(A, 1) AS OBJECT<a: INT, b: INT> ADD FIELDS)#x]
 +- OneRowRelation
 
 

@@ -17,6 +17,21 @@ FROM STREAM(streaming_sql_object_constructor_source);
 REFRESH FLOW streaming_sql_object_constructor_flow;
 SELECT * FROM streaming_sql_object_constructor_sink ORDER BY id;
 
+-- ADD FIELDS executes on streaming input and preserves retained attributes.
+DROP TABLE IF EXISTS streaming_sql_object_add_fields_sink;
+CREATE TABLE streaming_sql_object_add_fields_sink
+  (id INT, original INT, added INT) USING parquet;
+CREATE FLOW streaming_sql_object_add_fields_flow AS
+INSERT INTO streaming_sql_object_add_fields_sink BY NAME
+SELECT
+  id,
+  CAST(object('id', id) AS OBJECT<added INT, id INT> ADD FIELDS).id AS original,
+  CAST(object('id', id) AS OBJECT<added INT, id INT> ADD FIELDS).added AS added
+FROM STREAM(streaming_sql_object_constructor_source);
+REFRESH FLOW streaming_sql_object_add_fields_flow;
+SELECT * FROM streaming_sql_object_add_fields_sink ORDER BY id;
+DROP TABLE streaming_sql_object_add_fields_sink;
+
 -- Streaming joins can use constructed OBJECT keys.
 DROP TABLE IF EXISTS streaming_sql_object_join_sink;
 CREATE TABLE streaming_sql_object_join_sink (id INT, matched INT) USING parquet;
