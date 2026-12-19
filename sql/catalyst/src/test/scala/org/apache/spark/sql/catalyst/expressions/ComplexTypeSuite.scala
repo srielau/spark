@@ -1733,6 +1733,54 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     }
   }
 
+  test("SPARK-62172: Cast clone preserves ADD FIELDS state") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val source = objectType(StructField("a", StringType))
+      val target = objectType(StructField("b", IntegerType), StructField("a", IntegerType))
+      val cast = Cast(Literal.create(Row("1"), source), target, ansiEnabled = true).setAddFields()
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      assert(cast.checkInputDataTypes().isSuccess)
+
+      val cloned = cast.clone()
+      assert(cloned.hasAddFields)
+      assert(cloned.sql.endsWith(" ADD FIELDS)"))
+      val result = cloned.eval().asInstanceOf[InternalRow]
+      assert(result.isNullAt(0))
+      assert(result.getInt(1) == 1)
+      assert(cloned.checkInputDataTypes().isSuccess)
+    }
+  }
+
+  test("SPARK-62172: Cast rebuild invalidates analyzed OBJECT ordinals") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def validate(cast: Cast): Cast = {
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      assert(cast.checkInputDataTypes().isSuccess)
+      cast
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val source = objectType(StructField("a", StringType))
+      val target = objectType(StructField("b", IntegerType), StructField("a", IntegerType))
+      val cast = validate(
+        Cast(Literal.create(Row("1"), source), target, ansiEnabled = true).setAddFields())
+
+      val newTarget = objectType(
+        StructField("a", IntegerType), StructField("b", IntegerType))
+      val targetRebuilt = validate(cast.copyObjectCast(dataType = newTarget))
+      assert(targetRebuilt.hasAddFields)
+      checkEvaluation(targetRebuilt, Row(1, null))
+
+      val newSource = objectType(StructField("b", StringType), StructField("a", StringType))
+      val sourceRebuilt = validate(
+        cast.copyObjectCast(child = Literal.create(Row("2", "1"), newSource)))
+      assert(sourceRebuilt.hasAddFields)
+      checkEvaluation(sourceRebuilt, Row(2, 1))
+    }
+  }
+
   test("SPARK-62170: STRUCT and OBJECT casts preserve time zone semantics") {
     def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
     def explicitCast(input: Expression, to: DataType): Cast = {

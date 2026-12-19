@@ -1250,7 +1250,11 @@ case class Cast(
   private var addFields: Boolean = false
 
   private def copyObjectState(cast: Cast): Cast = {
-    cast.analyzedObjectSourceOrdinals = analyzedObjectSourceOrdinals
+    cast.analyzedObjectSourceOrdinals = analyzedObjectSourceOrdinals.filter { _ =>
+      cast.child.resolved &&
+        cast.child.dataType == child.dataType &&
+        cast.dataType == dataType
+    }
     cast.addFields = addFields
     cast
   }
@@ -1282,6 +1286,8 @@ case class Cast(
 
   override protected def withNewChildInternal(newChild: Expression): Cast =
     copyObjectCast(child = newChild)
+
+  override def clone(): Cast = copyObjectState(super.clone().asInstanceOf[Cast])
 
   override def isTotal: Boolean = Cast.isTotalCast(child.dataType, dataType, evalMode)
 

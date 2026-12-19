@@ -490,6 +490,22 @@ class CollationTypePrecedenceSuite extends SharedSparkSession {
     }
   }
 
+  testFixedPointAndSinglePass(
+      "SPARK-62172: ADD FIELDS CAST rebuilds OBJECT ordinals for default collation") {
+    val viewName = "object_add_fields_default_collation_view"
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      withView(viewName) {
+        sql(
+          s"""
+             |CREATE VIEW $viewName DEFAULT COLLATION UTF8_LCASE AS
+             |SELECT CAST(object('a', '1')
+             |  AS OBJECT<b STRING, a INT> ADD FIELDS) AS o
+             |""".stripMargin)
+        checkAnswer(sql(s"SELECT o.b, o.a FROM $viewName"), Row(null, 1))
+      }
+    }
+  }
+
   testFixedPointAndSinglePass("variant_get with a collated target type has implicit strength") {
     val tableName = "variant_get_tbl"
     val viewName = "variant_get_view"
