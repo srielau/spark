@@ -1339,9 +1339,9 @@ case class Cast(
       Cast.canCastForTableInsertion(child.dataType, dataType, canCastFn)
     } else if (containsTag(Cast.OBJECT_EQUALITY)) {
       Cast.canCastForObjectEquality(child.dataType, dataType)
-    } else if (!isTryCast &&
-        (containsTag(Cast.USER_SPECIFIED_CAST) || containsTag(Cast.RECOLORED_USER_CAST)) &&
-        explicitObjectCast) {
+    } else if ((containsTag(Cast.USER_SPECIFIED_CAST) ||
+        containsTag(Cast.RECOLORED_USER_CAST)) &&
+      explicitObjectCast) {
       Cast.canCastForExplicitObject(
         child.dataType,
         dataType,

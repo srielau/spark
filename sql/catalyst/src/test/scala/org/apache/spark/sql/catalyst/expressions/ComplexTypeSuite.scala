@@ -1292,7 +1292,7 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
 
       val tryCast = Cast(twoInput, converted, evalMode = EvalMode.TRY)
       tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
-      assert(tryCast.checkInputDataTypes().isFailure)
+      assert(tryCast.checkInputDataTypes().isSuccess)
       val unrelatedTagCast = Cast(twoInput, converted)
       unrelatedTagCast.setTagValue(TreeNodeTag[Unit]("unrelated_object_cast"), ())
       assert(unrelatedTagCast.checkInputDataTypes().isFailure)
@@ -1500,13 +1500,123 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
           assert(Cast(input, target).checkInputDataTypes().isFailure)
           val tryCast = Cast(input, target, evalMode = EvalMode.TRY)
           tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
-          assert(tryCast.checkInputDataTypes().isFailure)
+          assert(tryCast.checkInputDataTypes().isSuccess)
 
           val assignment = Cast(input, target, ansiEnabled = true)
           assignment.setTagValue(Cast.BY_TABLE_INSERTION, ())
           assignment.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
           assert(assignment.checkInputDataTypes().isFailure)
       }
+    }
+  }
+
+  test("SPARK-62171: TRY_CAST preserves OBJECT shape and nulls failing attributes") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def tryCast(input: Expression, to: DataType): Cast = {
+      val cast = Cast(input, to, evalMode = EvalMode.TRY)
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      cast
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val sourceObject = objectType(StructField("a", StringType), StructField("b", StringType))
+      val sourceStruct = StructType(sourceObject.fields)
+      val targetObject = objectType(StructField("a", IntegerType), StructField("b", IntegerType))
+      val reorderedObject =
+        objectType(StructField("b", IntegerType), StructField("a", IntegerType))
+      val input = Literal.create(Row("bad", "2"), sourceObject)
+
+      checkEvaluation(tryCast(input, targetObject), Row(null, 2))
+      checkEvaluation(tryCast(input, reorderedObject), Row(2, null))
+      checkEvaluation(
+        tryCast(Literal.create(Row("bad", "2"), sourceStruct), reorderedObject),
+        Row(2, null))
+      checkEvaluation(
+        tryCast(
+          input,
+          StructType(
+            StructField("x", IntegerType) ::
+              StructField("y", IntegerType) :: Nil)),
+        Row(null, 2))
+      checkEvaluation(
+        tryCast(Literal.create(Row(null, "bad"), sourceObject), targetObject),
+        Row(null, null))
+      checkEvaluation(tryCast(Literal.create(null, sourceObject), targetObject), null)
+
+      val nestedSource = objectType(
+        StructField(
+          "outer",
+          objectType(StructField("x", StringType), StructField("y", StringType))),
+        StructField(
+          "s",
+          StructType(StructField("u", StringType) :: StructField("v", StringType) :: Nil)))
+      val nestedTarget = objectType(
+        StructField(
+          "s",
+          objectType(StructField("v", IntegerType), StructField("u", IntegerType))),
+        StructField(
+          "outer",
+          StructType(
+            StructField("first", IntegerType) :: StructField("second", IntegerType) :: Nil)))
+      checkEvaluation(
+        tryCast(
+          Literal.create(Row(Row("bad", "2"), Row("3", "bad")), nestedSource),
+          nestedTarget),
+        Row(Row(null, 3), Row(null, 2)))
+
+      val caseSource = objectType(StructField("A", StringType), StructField("b", StringType))
+      val caseTarget = objectType(StructField("B", IntegerType), StructField("a", IntegerType))
+      val retainedOrdinals = withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        val cast = tryCast(Literal.create(Row("bad", "2"), caseSource), caseTarget)
+        assert(cast.checkInputDataTypes().isSuccess)
+        cast
+      }
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+        checkEvaluation(retainedOrdinals, Row(2, null))
+        assert(
+          tryCast(Literal.create(Row("bad", "2"), caseSource), caseTarget)
+            .checkInputDataTypes()
+            .isFailure)
+      }
+
+      val nestedTimestampSource =
+        objectType(StructField("outer", objectType(StructField("t", StringType))))
+      val nestedTimestampTarget =
+        objectType(StructField("outer", objectType(StructField("t", TimestampType))))
+      Seq("UTC" -> 0L, "America/Los_Angeles" -> 28800000000L).foreach {
+        case (zoneId, timestampMicros) =>
+          withSQLConf(SQLConf.SESSION_LOCAL_TIMEZONE.key -> zoneId) {
+            checkEvaluation(
+              tryCast(
+                Literal.create(Row(Row("1970-01-01 00:00:00")), nestedTimestampSource),
+                nestedTimestampTarget),
+              Row(Row(timestampMicros)))
+          }
+      }
+
+      Seq(
+        objectType(StructField("c", IntegerType), StructField("a", IntegerType)),
+        objectType(StructField("a", IntegerType)),
+        objectType(StructField("a", IntegerType), StructField("b", ArrayType(IntegerType))))
+        .foreach { target =>
+          assert(tryCast(input, target).checkInputDataTypes().isFailure)
+        }
+      assert(
+        tryCast(input, StructType(StructField("x", IntegerType) :: Nil))
+          .checkInputDataTypes()
+          .isFailure)
+
+      val nonNullSource = objectType(StructField("a", StringType, nullable = false))
+      val nonNullTarget = objectType(StructField("a", IntegerType, nullable = false))
+      assert(
+        tryCast(Literal.create(Row("1"), nonNullSource), nonNullTarget)
+          .checkInputDataTypes()
+          .isFailure)
+
+      val assignment = Cast(input, reorderedObject, ansiEnabled = true)
+      assignment.setTagValue(Cast.BY_TABLE_INSERTION, ())
+      assignment.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+      assert(assignment.checkInputDataTypes().isFailure)
     }
   }
 
