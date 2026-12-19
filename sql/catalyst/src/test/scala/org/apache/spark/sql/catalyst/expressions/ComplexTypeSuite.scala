@@ -1601,6 +1601,50 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     assert(utc.canonicalized != pacific.canonicalized)
   }
 
+  test("SPARK-62170: positional OBJECT casts preserve time zone across resolver changes") {
+    val zones = Seq("UTC" -> 0L, "America/Los_Angeles" -> 28800000000L)
+    val casts = withSQLConf(SQLConf.CASE_SENSITIVE.key -> "true") {
+      val fromInner = SqlObjectType(Array(
+        StructField("A", StringType),
+        StructField("a", LongType)))
+      val toInner = SqlObjectType(Array(
+        StructField("A", TimestampType),
+        StructField("a", StringType)))
+      val from = SqlObjectType(Array(StructField("outer", fromInner)))
+      val to = SqlObjectType(Array(StructField("outer", toInner)))
+      val child = Literal.create(Row(Row("1970-01-01 00:00:00", 1L)), from)
+
+      Seq(Cast.OBJECT_EQUALITY, Cast.OBJECT_ASSIGNMENT).map { tag =>
+        val cast = Cast(child, to)
+        cast.setTagValue(tag, ())
+        assert(cast.checkInputDataTypes().isSuccess)
+        cast
+      }
+    }
+
+    casts.foreach { cast =>
+      withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+        assert(cast.needsTimeZone)
+        assert(!cast.contextIndependentFoldable)
+        val byZone = zones.map { case (zoneId, _) =>
+          val zoned = cast.withTimeZone(zoneId).asInstanceOf[Cast]
+          zoned.copyTagsFrom(cast)
+          zoned
+        }
+        assert(byZone.forall(_.needsTimeZone))
+        assert(byZone.head.canonicalized != byZone.last.canonicalized)
+
+        zones.foreach { case (zoneId, timestampMicros) =>
+          withSQLConf(SQLConf.SESSION_LOCAL_TIMEZONE.key -> zoneId) {
+            checkEvaluation(
+              cast,
+              InternalRow(InternalRow(timestampMicros, UTF8String.fromString("1"))))
+          }
+        }
+      }
+    }
+  }
+
   test("SPARK-57736: CreateNamedStruct.dataType is null-safe when a field name is null") {
     // Accessing `dataType` must not throw an NPE even though a null field name is invalid input.
     val struct = CreateNamedStruct(Seq(Literal.create(null, StringType), Literal(1)))

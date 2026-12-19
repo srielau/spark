@@ -693,12 +693,13 @@ object Cast extends QueryErrorsBase {
    * anywhere in the source type, including under ARRAY/MAP/STRUCT.
    */
   def needsTimeZone(from: DataType, to: DataType): Boolean =
-    needsTimeZone(from, to, None)
+    needsTimeZone(from, to, None, objectToObjectByPosition = false)
 
   private def needsTimeZone(
       from: DataType,
       to: DataType,
-      analyzedSourceOrdinals: Option[ObjectSourceOrdinals]): Boolean = (from, to) match {
+      analyzedSourceOrdinals: Option[ObjectSourceOrdinals],
+      objectToObjectByPosition: Boolean): Boolean = (from, to) match {
     case (VariantType, _) => true
     case (_: StringType, TimestampType) => true
     case (TimestampType, _: StringType) => true
@@ -738,43 +739,64 @@ object Cast extends QueryErrorsBase {
     case (_: TimeType, _: TimestampLTZNanosType) => true
     case (_: TimestampLTZNanosType, _: TimeType) => true
     case (ArrayType(fromType, _), ArrayType(toType, _)) =>
-      needsTimeZone(fromType, toType, analyzedSourceOrdinals)
+      needsTimeZone(fromType, toType, analyzedSourceOrdinals, objectToObjectByPosition)
     case (MapType(fromKey, fromValue, _), MapType(toKey, toValue, _)) =>
-      needsTimeZone(fromKey, toKey, analyzedSourceOrdinals) ||
-        needsTimeZone(fromValue, toValue, analyzedSourceOrdinals)
+      needsTimeZone(fromKey, toKey, analyzedSourceOrdinals, objectToObjectByPosition) ||
+        needsTimeZone(fromValue, toValue, analyzedSourceOrdinals, objectToObjectByPosition)
     case (from: StructType, to: SqlObjectType) =>
       val sourceOrdinals = analyzedSourceOrdinals match {
         case Some(ordinals) => ordinals.get((from, to))
         case None => objectSourceOrdinals(from.fields, to)
       }
       sourceOrdinals.exists(_.zip(to.fields).exists { case (sourceOrdinal, toField) =>
-        needsTimeZone(from(sourceOrdinal).dataType, toField.dataType, analyzedSourceOrdinals)
+        needsTimeZone(
+          from(sourceOrdinal).dataType,
+          toField.dataType,
+          analyzedSourceOrdinals,
+          objectToObjectByPosition)
       })
     case (from: SqlObjectType, to: StructType) =>
       from.fields.length == to.fields.length &&
         from.fields.zip(to.fields).exists { case (fromField, toField) =>
-          needsTimeZone(fromField.dataType, toField.dataType, analyzedSourceOrdinals)
+          needsTimeZone(
+            fromField.dataType,
+            toField.dataType,
+            analyzedSourceOrdinals,
+            objectToObjectByPosition)
         }
     case (StructType(fromFields), StructType(toFields)) =>
       fromFields.length == toFields.length &&
         fromFields.zip(toFields).exists {
           case (fromField, toField) =>
-            needsTimeZone(fromField.dataType, toField.dataType, analyzedSourceOrdinals)
+            needsTimeZone(
+              fromField.dataType,
+              toField.dataType,
+              analyzedSourceOrdinals,
+              objectToObjectByPosition)
         }
     case (from: SqlObjectType, to: SqlObjectType) =>
-      val sourceOrdinals = analyzedSourceOrdinals match {
-        case Some(ordinals) => ordinals.get((from, to))
-        case None => objectSourceOrdinals(from.fields, to)
+      val sourceOrdinals = if (objectToObjectByPosition) {
+        Option.when(from.fields.length == to.fields.length)(from.fields.indices.toArray)
+      } else {
+        analyzedSourceOrdinals match {
+          case Some(ordinals) => ordinals.get((from, to))
+          case None => objectSourceOrdinals(from.fields, to)
+        }
       }
       sourceOrdinals.exists(_.zip(to.fields).exists { case (sourceOrdinal, toField) =>
         needsTimeZone(
           from.fields(sourceOrdinal).dataType,
           toField.dataType,
-          analyzedSourceOrdinals)
+          analyzedSourceOrdinals,
+          objectToObjectByPosition)
       })
     // A struct casts to a FILE field by field, as to a struct of the public FILE fields.
     case (s: StructType, _: FileType) =>
-      needsTimeZone(s, StructType(FileType.PUBLIC_FIELDS), analyzedSourceOrdinals)
+      needsTimeZone(
+        s,
+        StructType(FileType.PUBLIC_FIELDS),
+        analyzedSourceOrdinals,
+        objectToObjectByPosition)
     // `castToString` recurses into ARRAY/MAP/STRUCT and formats each LTZ or VARIANT leaf with
     // `zoneId`, while the complex-to-complex cases above only match a target of the same shape.
     case (from, _: StringType) => from.existsRecursively(needsTimeZoneToString)
@@ -1373,7 +1395,11 @@ case class Cast(
     zoneId)
 
   def needsTimeZone: Boolean =
-    Cast.needsTimeZone(child.dataType, dataType, analyzedObjectSourceOrdinals)
+    Cast.needsTimeZone(
+      child.dataType,
+      dataType,
+      analyzedObjectSourceOrdinals,
+      containsTag(Cast.OBJECT_ASSIGNMENT) || containsTag(Cast.OBJECT_EQUALITY))
 
   // [[func]] assumes the input is no longer null because eval already does the null check.
   @inline protected[this] def buildCast[T](a: Any, func: T => Any): Any = func(a.asInstanceOf[T])
