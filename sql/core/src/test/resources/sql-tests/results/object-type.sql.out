@@ -2374,6 +2374,356 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1, 'b', 'x') AS o
+  UNION ALL
+  SELECT object('a', 2, 'b', 'y') AS o) ORDER BY o.a
+-- !query schema
+struct<o:object<a:int,b:string>,typeof(o):string>
+-- !query output
+{"a":1,"b":"x"}	object<a:int,b:string>
+{"a":2,"b":"y"}	object<a:int,b:string>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION
+  SELECT object('a', 1) AS o)
+-- !query schema
+struct<o:object<a:int>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:int>
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION ALL
+  SELECT object('a', CAST(2 AS BIGINT)) AS o)
+-- !query schema
+struct<typeof(o):string>
+-- !query output
+object<a:bigint>
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', CAST(1 AS BIGINT)) AS o
+  UNION ALL
+  SELECT object('a', 2) AS o)
+-- !query schema
+struct<typeof(o):string>
+-- !query output
+object<a:bigint>
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION ALL
+  SELECT object('a', CAST(2 AS BIGINT)) AS o
+  UNION ALL
+  SELECT object('a', 3) AS o)
+-- !query schema
+struct<typeof(o):string>
+-- !query output
+object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  INTERSECT
+  SELECT object('a', CAST(1 AS BIGINT)) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT object('a', CAST(1 AS BIGINT)) AS o
+  INTERSECT
+  SELECT object('a', 1) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  EXCEPT
+  SELECT object('a', CAST(2 AS BIGINT)) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT object('a', CAST(1 AS BIGINT)) AS o
+  EXCEPT
+  SELECT object('a', 2) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('outer', object('a', 1)) AS o
+  UNION ALL
+  SELECT object('outer', object('a', CAST(2 AS BIGINT))) AS o)
+-- !query schema
+struct<typeof(o):string>
+-- !query output
+object<outer:object<a:bigint>>
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('A', 1) AS o
+  UNION ALL
+  SELECT object('a', CAST(2 AS BIGINT)) AS o)
+-- !query schema
+struct<typeof(o):string>
+-- !query output
+object<A:bigint>
+
+
+-- !query
+SELECT DISTINCT typeof(s) FROM (
+  SELECT named_struct('a', 1) AS s
+  UNION ALL
+  SELECT named_struct('a', CAST(2 AS BIGINT)) AS s)
+-- !query schema
+struct<typeof(s):string>
+-- !query output
+struct<a:bigint>
+
+
+-- !query
+SELECT object('a', 1) UNION ALL SELECT object('b', CAST(2 AS BIGINT))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "INCOMPATIBLE_COLUMN_TYPE",
+  "sqlState" : "42825",
+  "messageParameters" : {
+    "columnOrdinalNumber" : "first",
+    "dataType1" : "\"OBJECT<b: BIGINT NOT NULL>\"",
+    "dataType2" : "\"OBJECT<a: INT NOT NULL>\"",
+    "hint" : "",
+    "operator" : "UNION",
+    "tableOrdinalNumber" : "second"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 69,
+    "fragment" : "SELECT object('a', 1) UNION ALL SELECT object('b', CAST(2 AS BIGINT))"
+  } ]
+}
+
+
+-- !query
+SELECT object('a', 1, 'b', 2)
+UNION ALL
+SELECT object('b', CAST(3 AS BIGINT), 'a', 4)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "INCOMPATIBLE_COLUMN_TYPE",
+  "sqlState" : "42825",
+  "messageParameters" : {
+    "columnOrdinalNumber" : "first",
+    "dataType1" : "\"OBJECT<b: BIGINT NOT NULL, a: INT NOT NULL>\"",
+    "dataType2" : "\"OBJECT<a: INT NOT NULL, b: INT NOT NULL>\"",
+    "hint" : "",
+    "operator" : "UNION",
+    "tableOrdinalNumber" : "second"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 85,
+    "fragment" : "SELECT object('a', 1, 'b', 2)\nUNION ALL\nSELECT object('b', CAST(3 AS BIGINT), 'a', 4)"
+  } ]
+}
+
+
+-- !query
+SELECT object('a', 1) UNION ALL SELECT object('a', CAST(2 AS BIGINT), 'b', 3)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "INCOMPATIBLE_COLUMN_TYPE",
+  "sqlState" : "42825",
+  "messageParameters" : {
+    "columnOrdinalNumber" : "first",
+    "dataType1" : "\"OBJECT<a: BIGINT NOT NULL, b: INT NOT NULL>\"",
+    "dataType2" : "\"OBJECT<a: INT NOT NULL>\"",
+    "hint" : "",
+    "operator" : "UNION",
+    "tableOrdinalNumber" : "second"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 77,
+    "fragment" : "SELECT object('a', 1) UNION ALL SELECT object('a', CAST(2 AS BIGINT), 'b', 3)"
+  } ]
+}
+
+
+-- !query
+SELECT object('a', 1) UNION ALL SELECT named_struct('a', CAST(2 AS BIGINT))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "INCOMPATIBLE_COLUMN_TYPE",
+  "sqlState" : "42825",
+  "messageParameters" : {
+    "columnOrdinalNumber" : "first",
+    "dataType1" : "\"STRUCT<a: BIGINT NOT NULL>\"",
+    "dataType2" : "\"OBJECT<a: INT NOT NULL>\"",
+    "hint" : "",
+    "operator" : "UNION",
+    "tableOrdinalNumber" : "second"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 75,
+    "fragment" : "SELECT object('a', 1) UNION ALL SELECT named_struct('a', CAST(2 AS BIGINT))"
+  } ]
+}
+
+
+-- !query
+SELECT object('a', 1) UNION ALL SELECT map('a', CAST(2 AS BIGINT))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "INCOMPATIBLE_COLUMN_TYPE",
+  "sqlState" : "42825",
+  "messageParameters" : {
+    "columnOrdinalNumber" : "first",
+    "dataType1" : "\"MAP<STRING, BIGINT>\"",
+    "dataType2" : "\"OBJECT<a: INT NOT NULL>\"",
+    "hint" : "",
+    "operator" : "UNION",
+    "tableOrdinalNumber" : "second"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 66,
+    "fragment" : "SELECT object('a', 1) UNION ALL SELECT map('a', CAST(2 AS BIGINT))"
+  } ]
+}
+
+
+-- !query
+SELECT object('a', 1) UNION ALL SELECT parse_json('{"a":2}')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "INCOMPATIBLE_COLUMN_TYPE",
+  "sqlState" : "42825",
+  "messageParameters" : {
+    "columnOrdinalNumber" : "first",
+    "dataType1" : "\"VARIANT\"",
+    "dataType2" : "\"OBJECT<a: INT NOT NULL>\"",
+    "hint" : "",
+    "operator" : "UNION",
+    "tableOrdinalNumber" : "second"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 60,
+    "fragment" : "SELECT object('a', 1) UNION ALL SELECT parse_json('{\"a\":2}')"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	true
+
+
+-- !query
+SELECT object('A', 1) UNION ALL SELECT object('a', CAST(2 AS BIGINT))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "INCOMPATIBLE_COLUMN_TYPE",
+  "sqlState" : "42825",
+  "messageParameters" : {
+    "columnOrdinalNumber" : "first",
+    "dataType1" : "\"OBJECT<a: BIGINT NOT NULL>\"",
+    "dataType2" : "\"OBJECT<A: INT NOT NULL>\"",
+    "hint" : "",
+    "operator" : "UNION",
+    "tableOrdinalNumber" : "second"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 69,
+    "fragment" : "SELECT object('A', 1) UNION ALL SELECT object('a', CAST(2 AS BIGINT))"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
 SELECT CAST(object('a', '1', 'b', 2) AS OBJECT<a INT, b BIGINT>)
 -- !query schema
 struct<CAST(object(a, 1, b, 2) AS OBJECT<a: INT, b: BIGINT>):object<a:int,b:bigint>>

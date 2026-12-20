@@ -1917,6 +1917,109 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
     assert(unionRelation.children(3).isInstanceOf[Project])
   }
 
+  test("SPARK-62176: WidenSetOperationTypes for OBJECT") {
+    def objectType(name: String, dataType: DataType, nullable: Boolean = false): SqlObjectType = {
+      SqlObjectType(Array(StructField(name, dataType, nullable)))
+    }
+
+    def relation(dataType: DataType, nullable: Boolean = false): LocalRelation = {
+      LocalRelation(AttributeReference("o", dataType, nullable)())
+    }
+
+    def checkWidened(plan: LogicalPlan, expectedType: DataType): LogicalPlan = {
+      val widened = widenSetOperationTypes(plan)
+      widened.children.foreach { child =>
+        assert(child.output.head.dataType == expectedType)
+      }
+      assert(widened.output.head.dataType == expectedType)
+      widened
+    }
+
+    def checkNotWidened(leftType: DataType, rightType: DataType): Unit = {
+      val widened = widenSetOperationTypes(Union(relation(leftType), relation(rightType)))
+      assert(widened.children.map(_.output.head.dataType) == Seq(leftType, rightType))
+      assert(!widened.resolved)
+    }
+
+    val objectInt = objectType("a", IntegerType)
+    val objectLong = objectType("a", LongType, nullable = true)
+    val expectedObject = objectType("a", LongType, nullable = true)
+    val nonNullableInt = relation(objectInt)
+    val nullableLong = relation(objectLong, nullable = true)
+
+    checkWidened(Union(relation(NullType), nonNullableInt), objectInt)
+    checkWidened(
+      Union(relation(objectType("a", NullType, nullable = true)), nullableLong),
+      expectedObject)
+
+    val union = checkWidened(Union(nonNullableInt, nullableLong), expectedObject)
+    val intersect =
+      checkWidened(Intersect(nonNullableInt, nullableLong, isAll = false), expectedObject)
+    val except = checkWidened(Except(nonNullableInt, nullableLong, isAll = false), expectedObject)
+    assert(union.output.head.nullable)
+    assert(!intersect.output.head.nullable)
+    assert(!except.output.head.nullable)
+
+    val reverseUnion = checkWidened(Union(nullableLong, nonNullableInt), expectedObject)
+    val reverseIntersect =
+      checkWidened(Intersect(nullableLong, nonNullableInt, isAll = false), expectedObject)
+    val reverseExcept =
+      checkWidened(Except(nullableLong, nonNullableInt, isAll = false), expectedObject)
+    assert(reverseUnion.output.head.nullable)
+    assert(!reverseIntersect.output.head.nullable)
+    assert(reverseExcept.output.head.nullable)
+
+    val nestedInt = objectType("outer", objectInt)
+    val nestedLong = objectType("outer", objectLong)
+    val expectedNested = objectType("outer", expectedObject)
+    checkWidened(Union(relation(nestedInt), relation(nestedLong)), expectedNested)
+
+    val arrayInt = ArrayType(objectInt, containsNull = false)
+    val arrayLong = ArrayType(objectLong, containsNull = true)
+    checkWidened(
+      Union(relation(arrayInt), relation(arrayLong)),
+      ArrayType(expectedObject, containsNull = true))
+
+    val mapInt = MapType(StringType, objectInt, valueContainsNull = false)
+    val mapLong = MapType(StringType, objectLong, valueContainsNull = true)
+    checkWidened(
+      Union(relation(mapInt), relation(mapLong)),
+      MapType(StringType, expectedObject, valueContainsNull = true))
+
+    val structObjectInt = StructType(Array(StructField("o", objectInt, nullable = false)))
+    val structObjectLong = StructType(Array(StructField("o", objectLong, nullable = true)))
+    val expectedStruct = StructType(Array(StructField("o", expectedObject, nullable = true)))
+    checkWidened(Union(relation(structObjectInt), relation(structObjectLong)), expectedStruct)
+
+    val threeChildUnion =
+      Union(Seq(relation(objectInt), relation(objectLong), relation(objectInt)))
+    checkWidened(threeChildUnion, expectedObject)
+
+    withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+      val upperObject = objectType("A", IntegerType)
+      checkWidened(
+        Union(relation(upperObject), relation(objectLong)),
+        objectType("A", LongType, nullable = true))
+      checkWidened(Union(relation(objectLong), relation(upperObject)), expectedObject)
+    }
+
+    val twoFieldObject =
+      SqlObjectType(Array(StructField("a", IntegerType), StructField("b", LongType)))
+    val reorderedObject =
+      SqlObjectType(Array(StructField("b", IntegerType), StructField("a", LongType)))
+    checkNotWidened(objectInt, objectType("b", LongType))
+    checkNotWidened(twoFieldObject, reorderedObject)
+    checkNotWidened(objectInt, twoFieldObject)
+    checkNotWidened(objectInt, StructType(Array(StructField("a", LongType))))
+    checkNotWidened(objectInt, MapType(StringType, LongType))
+    checkNotWidened(objectInt, VariantType)
+
+    val structInteger = StructType(Array(StructField("a", IntegerType)))
+    val structLong = StructType(Array(StructField("a", LongType)))
+    checkWidened(Union(relation(structInteger), relation(structLong)), structLong)
+    assert(TypeCoercion.findWiderTypeForTwo(objectInt, objectLong).isEmpty)
+  }
+
   test("Transform Decimal precision/scale for union except and intersect") {
     def checkOutput(logical: LogicalPlan, expectTypes: Seq[DataType]): Unit = {
       logical.output.zip(expectTypes).foreach { case (attr, dt) =>

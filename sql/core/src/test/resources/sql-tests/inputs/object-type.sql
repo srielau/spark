@@ -327,6 +327,81 @@ ON l.o <=> r.o ORDER BY l.id, r.id;
 SELECT l.id FROM (SELECT id, object('m', map('k', id)) o FROM range(2)) l
 JOIN (SELECT id, object('m', map('k', id)) o FROM range(2)) r ON l.o = r.o;
 
+-- Set operations widen matching OBJECT attributes while preserving OBJECT identity.
+SET spark.sql.caseSensitive=false;
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1, 'b', 'x') AS o
+  UNION ALL
+  SELECT object('a', 2, 'b', 'y') AS o) ORDER BY o.a;
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION
+  SELECT object('a', 1) AS o);
+
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION ALL
+  SELECT object('a', CAST(2 AS BIGINT)) AS o);
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', CAST(1 AS BIGINT)) AS o
+  UNION ALL
+  SELECT object('a', 2) AS o);
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION ALL
+  SELECT object('a', CAST(2 AS BIGINT)) AS o
+  UNION ALL
+  SELECT object('a', 3) AS o);
+
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  INTERSECT
+  SELECT object('a', CAST(1 AS BIGINT)) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT object('a', CAST(1 AS BIGINT)) AS o
+  INTERSECT
+  SELECT object('a', 1) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  EXCEPT
+  SELECT object('a', CAST(2 AS BIGINT)) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT object('a', CAST(1 AS BIGINT)) AS o
+  EXCEPT
+  SELECT object('a', 2) AS o);
+
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('outer', object('a', 1)) AS o
+  UNION ALL
+  SELECT object('outer', object('a', CAST(2 AS BIGINT))) AS o);
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('A', 1) AS o
+  UNION ALL
+  SELECT object('a', CAST(2 AS BIGINT)) AS o);
+
+-- Equivalent STRUCT set-operation widening remains unchanged.
+SELECT DISTINCT typeof(s) FROM (
+  SELECT named_struct('a', 1) AS s
+  UNION ALL
+  SELECT named_struct('a', CAST(2 AS BIGINT)) AS s);
+
+-- ASSERT ERROR: OBJECT names must match positionally and degree must match.
+SELECT object('a', 1) UNION ALL SELECT object('b', CAST(2 AS BIGINT));
+SELECT object('a', 1, 'b', 2)
+UNION ALL
+SELECT object('b', CAST(3 AS BIGINT), 'a', 4);
+SELECT object('a', 1) UNION ALL SELECT object('a', CAST(2 AS BIGINT), 'b', 3);
+
+-- ASSERT ERROR: OBJECT does not implicitly mix with other complex kinds.
+SELECT object('a', 1) UNION ALL SELECT named_struct('a', CAST(2 AS BIGINT));
+SELECT object('a', 1) UNION ALL SELECT map('a', CAST(2 AS BIGINT));
+SELECT object('a', 1) UNION ALL SELECT parse_json('{"a":2}');
+
+SET spark.sql.caseSensitive=true;
+-- ASSERT ERROR: resolver-incompatible spelling is rejected.
+SELECT object('A', 1) UNION ALL SELECT object('a', CAST(2 AS BIGINT));
+SET spark.sql.caseSensitive=false;
+
 -- Explicit OBJECT casts match names and cast values with ordinary explicit rules.
 SELECT CAST(object('a', '1', 'b', 2) AS OBJECT<a INT, b BIGINT>);
 SELECT CAST(object('n', object('x', '3')) AS OBJECT<n OBJECT<x INT>>);

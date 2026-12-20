@@ -314,6 +314,9 @@ object Cast extends QueryErrorsBase {
   /** A tag to identify an internal cast that implements assignment to a declared OBJECT type. */
   val OBJECT_ASSIGNMENT = TreeNodeTag[Unit]("object_assignment")
 
+  /** A tag to identify an internal cast that implements OBJECT set-operation coercion. */
+  val OBJECT_SET_OPERATION = TreeNodeTag[Unit]("object_set_operation")
+
   /**
    * A tag to identify an internal OBJECT comparison coercion (SPARK-62160, SPARK-62161): a cast
    * the analyzer adds between OBJECTs with matching attribute names, in order, for the
@@ -1409,7 +1412,8 @@ case class Cast(
     }
     val canCast = if (!validFieldsModifier) {
       false
-    } else if (containsTag(Cast.OBJECT_ASSIGNMENT)) {
+    } else if (containsTag(Cast.OBJECT_ASSIGNMENT) ||
+        containsTag(Cast.OBJECT_SET_OPERATION)) {
       val assignmentCastFn = if (containsTag(Cast.BY_TABLE_INSERTION)) {
         (from: DataType, to: DataType) =>
           Cast.canCastForTableInsertion(from, to, canCastFn)

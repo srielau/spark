@@ -50,7 +50,7 @@ import org.apache.spark.sql.catalyst.trees.CurrentOrigin.withOrigin
 import org.apache.spark.sql.catalyst.util.ResolveDefaultColumns
 import org.apache.spark.sql.connector.catalog.CatalogV2Implicits.MultipartIdentifierHelper
 import org.apache.spark.sql.errors.DataTypeErrors.cannotMergeIncompatibleDataTypesError
-import org.apache.spark.sql.types.DataType
+import org.apache.spark.sql.types.{DataType, NullType, SqlObjectType, StructField}
 
 abstract class TypeCoercionBase extends TypeCoercionHelper {
 
@@ -188,6 +188,47 @@ abstract class TypeCoercionBase extends TypeCoercionHelper {
    */
   object WidenSetOperationTypes extends Rule[LogicalPlan] {
 
+    private[analysis] def findWiderTypeForSetOperation(
+        left: DataType,
+        right: DataType): Option[DataType] = (left, right) match {
+      case (NullType, dataType) => Some(dataType)
+      case (dataType, NullType) => Some(dataType)
+      case (leftObject: SqlObjectType, rightObject: SqlObjectType)
+          if leftObject.fields.length == rightObject.fields.length =>
+        val resolver = conf.resolver
+        leftObject.fields
+          .zip(rightObject.fields)
+          .foldLeft(Option(mutable.ArrayBuffer.empty[StructField])) {
+            case (Some(fields), (leftField, rightField))
+                if resolver(leftField.name, rightField.name) =>
+              findWiderTypeForSetOperation(leftField.dataType, rightField.dataType).map {
+                dataType =>
+                  fields += leftField.copy(
+                    dataType = dataType,
+                    nullable = leftField.nullable || rightField.nullable ||
+                      Cast.forceNullable(leftField.dataType, dataType) ||
+                      Cast.forceNullable(rightField.dataType, dataType))
+              }
+            case _ => None
+          }
+          .map(fields => SqlObjectType(fields.toArray))
+      case (_: SqlObjectType, _) | (_, _: SqlObjectType) => None
+      case _ =>
+        findWiderTypeForTwo(left, right)
+          .orElse(findTypeForComplex(left, right, findWiderTypeForSetOperation))
+    }
+
+    private def findWiderCommonTypeForSetOperation(types: Seq[DataType]): Option[DataType] = {
+      if (types.exists(_.existsRecursively(_.isInstanceOf[SqlObjectType]))) {
+        types.tail.foldLeft[Option[DataType]](Some(types.head)) {
+          case (Some(left), right) => findWiderTypeForSetOperation(left, right)
+          case _ => None
+        }
+      } else {
+        findWiderCommonType(types)
+      }
+    }
+
     override def apply(plan: LogicalPlan): LogicalPlan = {
       plan resolveOperatorsUpWithNewOutput {
         case s @ Except(left, right, isAll)
@@ -282,7 +323,8 @@ abstract class TypeCoercionBase extends TypeCoercionHelper {
       if (attrIndex >= children.head.output.length) return castedTypes.toSeq
 
       // For the attrIndex-th attribute, find the widest type
-      val widenTypeOpt = findWiderCommonType(children.map(_.output(attrIndex).dataType))
+      val widenTypeOpt = findWiderCommonTypeForSetOperation(
+        children.map(_.output(attrIndex).dataType))
       castedTypes.enqueue(widenTypeOpt)
       getWidestTypes(children, attrIndex + 1, castedTypes)
     }
@@ -293,7 +335,11 @@ abstract class TypeCoercionBase extends TypeCoercionHelper {
       val casted = plan.output.zip(targetTypes).map {
         case (e, Some(dt)) if e.dataType != dt =>
           changed = true
-          Alias(Cast(e, dt, Some(conf.sessionLocalTimeZone)), e.name)()
+          val cast = Cast(e, dt, Some(conf.sessionLocalTimeZone))
+          if (e.dataType.existsRecursively(_.isInstanceOf[SqlObjectType])) {
+            cast.setTagValue(Cast.OBJECT_SET_OPERATION, ())
+          }
+          Alias(cast, e.name)()
         case (e, _) => e
       }
       if (changed) {
