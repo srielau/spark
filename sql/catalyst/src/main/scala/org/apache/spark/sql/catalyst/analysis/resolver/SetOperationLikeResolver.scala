@@ -41,6 +41,15 @@ class SetOperationLikeResolver(resolver: Resolver, expressionResolver: Expressio
   private val queryBlockScopes = resolver.getQueryBlockScopes
   private val cteRegistry = resolver.getCteRegistry
 
+  private[resolver] def flattenUnionDistinct(distinct: Distinct): Distinct = {
+    distinct.child match {
+      case union: Union if !cteRegistry.currentScope.isInsideRecursiveCteScope =>
+        distinct.copy(child = getTypeCoercion.WidenSetOperationTypes
+          .flattenCompatibleUnions(union, flattenDistinct = true))
+      case _ => distinct
+    }
+  }
+
   /**
    * Resolve the [[Union]], [[Intersect]] or [[Except]] operators:
    *  - Resolve each child in the context of a) New [[NameScope]] b) New [[ExpressionIdAssigner]]

@@ -2249,23 +2249,67 @@ SetCommand (spark.sql.ansi.enabled,Some(false))
 
 
 -- !query
-SELECT DISTINCT typeof(o) FROM (
+SELECT typeof(o) FROM (
   SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
-  UNION ALL
+  UNION
   SELECT object('a', 1) AS o
-  UNION ALL
+  UNION
   SELECT object('a', 'x') AS o)
 -- !query analysis
 [Analyzer test output redacted due to nondeterminism]
 
 
 -- !query
-SELECT DISTINCT typeof(o) FROM (
-  SELECT object('a', 'x') AS o
-  UNION ALL
+SELECT typeof(o) FROM (
   SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
-  UNION ALL
+  UNION
+  SELECT object('a', 'x') AS o
+  UNION
   SELECT object('a', 1) AS o)
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SELECT typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION
+  SELECT object('a', 'x') AS o)
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SELECT typeof(o) FROM (
+  SELECT object('a', 1) AS o
+  UNION
+  SELECT object('a', 'x') AS o
+  UNION
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o)
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SELECT typeof(o) FROM (
+  SELECT object('a', 'x') AS o
+  UNION
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION
+  SELECT object('a', 1) AS o)
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SELECT typeof(o) FROM (
+  SELECT object('a', 'x') AS o
+  UNION
+  SELECT object('a', 1) AS o
+  UNION
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o)
 -- !query analysis
 [Analyzer test output redacted due to nondeterminism]
 

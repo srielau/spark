@@ -768,7 +768,8 @@ class Resolver(
    * that upper sibling operators (ORDER BY in particular) do not pick up state from below.
    */
   private def resolveDistinct(unresolvedDistinct: Distinct): LogicalPlan = {
-    val resolvedDistinct = unresolvedDistinct.copy(child = resolve(unresolvedDistinct.child))
+    val distinct = setOperationLikeResolver.flattenUnionDistinct(unresolvedDistinct)
+    val resolvedDistinct = distinct.copy(child = resolve(distinct.child))
 
     OperatorWithUncomparableTypeValidator.validate(resolvedDistinct, scopes.current.output)
 

@@ -2004,6 +2004,21 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
       checkWidened(union, objectString)
     }
 
+    val parserShapedUnion = Distinct(Union(
+      Distinct(Union(relation(objectTimestamp), relation(objectInt))),
+      relation(objectString)))
+    val widenedDistinct = widenSetOperationTypes(parserShapedUnion).asInstanceOf[Distinct]
+    val flattenedUnion = widenedDistinct.child.asInstanceOf[Union]
+    assert(flattenedUnion.children.length == 3)
+    flattenedUnion.children.foreach { child =>
+      assert(child.output.head.dataType == objectString)
+    }
+
+    val mixedUnion = widenSetOperationTypes(Union(
+      Distinct(Union(relation(objectTimestamp), relation(objectString))),
+      relation(objectInt))).asInstanceOf[Union]
+    assert(mixedUnion.children.head.isInstanceOf[Distinct])
+
     withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
       val upperObject = objectType("A", IntegerType)
       checkWidened(

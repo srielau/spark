@@ -90,6 +90,22 @@ class SinglePassResolverDualRunSuite extends HybridAnalyzerSuiteBase {
     assert(exception.getCondition.startsWith(conditionPrefix), exception.getMessage)
   }
 
+  testDualRun("SPARK-62176: UNION DISTINCT OBJECT widening is order independent") {
+    withSQLConf(
+      SQLConf.ANSI_ENABLED.key -> "false",
+      SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val values = Seq("TIMESTAMP '2020-01-01 00:00:00'", "1", "'x'")
+      values.permutations.foreach { permutation =>
+        val union = permutation
+          .map(value => s"SELECT object('a', $value) AS o")
+          .mkString(" UNION ")
+        checkSinglePassAnswer(
+          sql(s"SELECT typeof(o) FROM ($union)"),
+          Seq.fill(3)(Row("object<a:string>")))
+      }
+    }
+  }
+
   testDualRun("Correlated subquery in HAVING references a grouping column") {
     checkSinglePassAnswer(
       sql(

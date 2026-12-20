@@ -36,6 +36,7 @@ import org.apache.spark.sql.catalyst.plans.logical.{
   AlterColumns,
   Call,
   CreateTable,
+  Distinct,
   Except,
   Intersect,
   LogicalPlan,
@@ -190,17 +191,25 @@ abstract class TypeCoercionBase extends TypeCoercionHelper {
    */
   object WidenSetOperationTypes extends Rule[LogicalPlan] {
 
-    private[analysis] def flattenCompatibleUnions(union: Union): Union = {
+    private[analysis] def flattenCompatibleUnions(
+        union: Union,
+        flattenDistinct: Boolean = false): Union = {
       if (union.byName) {
         union
       } else {
         var changed = false
         val flattenedChildren = union.children.flatMap {
+          case Distinct(child: Union)
+              if flattenDistinct &&
+                child.byName == union.byName &&
+                child.allowMissingCol == union.allowMissingCol =>
+            changed = true
+            flattenCompatibleUnions(child, flattenDistinct = true).children
           case child: Union
               if child.byName == union.byName &&
                 child.allowMissingCol == union.allowMissingCol =>
             changed = true
-            flattenCompatibleUnions(child).children
+            flattenCompatibleUnions(child, flattenDistinct).children
           case child => Seq(child)
         }
         if (changed) union.copy(children = flattenedChildren) else union
@@ -305,6 +314,13 @@ abstract class TypeCoercionBase extends TypeCoercionHelper {
     override def apply(plan: LogicalPlan): LogicalPlan = {
       val flattenedPlan = plan.resolveOperatorsDownWithPruning(
         _.containsPattern(UNION)) {
+        case distinct @ Distinct(union: Union) =>
+          val flattenedUnion = flattenCompatibleUnions(union, flattenDistinct = true)
+          if (flattenedUnion.children.forall(_.resolved)) {
+            distinct.copy(child = flattenedUnion)
+          } else {
+            distinct
+          }
         case union: Union =>
           val flattenedUnion = flattenCompatibleUnions(union)
           if (flattenedUnion.children.forall(_.resolved)) flattenedUnion else union
