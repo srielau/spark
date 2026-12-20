@@ -167,7 +167,8 @@ DropTable true, false
 
 -- !query
 CREATE TABLE streaming_sql_object_string_json_sink
-  (id INT, rendered STRING, json STRING, parsed INT, parsed_type STRING) USING parquet
+  (id INT, rendered STRING, json STRING, parsed INT, parsed_type STRING,
+   variant_json STRING, variant_parsed INT, variant_type STRING) USING parquet
 -- !query analysis
 CreateDataSourceTableCommand `spark_catalog`.`default`.`streaming_sql_object_string_json_sink`, false
 
@@ -180,10 +181,13 @@ SELECT
   CAST(object('id', id) AS STRING) AS rendered,
   to_json(object('id', id)) AS json,
   from_json(to_json(object('id', id)), 'OBJECT<id INT>').id AS parsed,
-  typeof(from_json(to_json(object('id', id)), 'OBJECT<id INT>')) AS parsed_type
+  typeof(from_json(to_json(object('id', id)), 'OBJECT<id INT>')) AS parsed_type,
+  to_json(to_variant_object(object('id', id))) AS variant_json,
+  CAST(to_variant_object(object('id', id)) AS OBJECT<id INT>).id AS variant_parsed,
+  typeof(CAST(to_variant_object(object('id', id)) AS OBJECT<id INT>)) AS variant_type
 FROM STREAM(streaming_sql_object_constructor_source)
 -- !query analysis
-~Project [id#x, cast(object(id, id#x) as string) AS rendered#x, to_json(object(id, id#x), Some(America/Los_Angeles)) AS json#x, from_json(SqlObjectType(StructField(id,IntegerType,true)), to_json(object(id, id#x), Some(America/Los_Angeles)), Some(America/Los_Angeles), false, false).id AS parsed#x, typeof(from_json(SqlObjectType(StructField(id,IntegerType,true)), to_json(object(id, id#x), Some(America/Los_Angeles)), Some(America/Los_Angeles), false, false)) AS parsed_type#x]
+~Project [id#x, cast(object(id, id#x) as string) AS rendered#x, to_json(object(id, id#x), Some(America/Los_Angeles)) AS json#x, from_json(SqlObjectType(StructField(id,IntegerType,true)), to_json(object(id, id#x), Some(America/Los_Angeles)), Some(America/Los_Angeles), false, false).id AS parsed#x, typeof(from_json(SqlObjectType(StructField(id,IntegerType,true)), to_json(object(id, id#x), Some(America/Los_Angeles)), Some(America/Los_Angeles), false, false)) AS parsed_type#x, to_json(to_variant_object(object(id, id#x)), Some(America/Los_Angeles)) AS variant_json#x, cast(to_variant_object(object(id, id#x)) as object<id:int>).id AS variant_parsed#x, typeof(cast(to_variant_object(object(id, id#x)) as object<id:int>)) AS variant_type#x]
 +- ~SubqueryAlias spark_catalog.default.streaming_sql_object_constructor_source
    +- StreamingRelation FileSource[file:[not included in comparison]/{warehouse_dir}/streaming_sql_object_constructor_source], [id#x], name=<Unassigned>
 
@@ -198,9 +202,9 @@ REFRESH FLOW streaming_sql_object_string_json_flow
 SELECT * FROM streaming_sql_object_string_json_sink ORDER BY id
 -- !query analysis
 Sort [id#x ASC NULLS FIRST], true
-+- Project [id#x, rendered#x, json#x, parsed#x, parsed_type#x]
++- Project [id#x, rendered#x, json#x, parsed#x, parsed_type#x, variant_json#x, variant_parsed#x, variant_type#x]
    +- SubqueryAlias spark_catalog.default.streaming_sql_object_string_json_sink
-      +- Relation spark_catalog.default.streaming_sql_object_string_json_sink[id#x,rendered#x,json#x,parsed#x,parsed_type#x] parquet
+      +- Relation spark_catalog.default.streaming_sql_object_string_json_sink[id#x,rendered#x,json#x,parsed#x,parsed_type#x,variant_json#x,variant_parsed#x,variant_type#x] parquet
 
 
 -- !query

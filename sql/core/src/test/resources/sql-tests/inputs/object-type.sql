@@ -355,6 +355,40 @@ SELECT CAST(
   CAST(named_struct('a', '1', 'b', '2') AS OBJECT<a INT, b INT>)
   AS STRUCT<a: BIGINT, b: BIGINT>);
 
+-- OBJECT follows existing STRUCT conversion support for VARIANT.
+SELECT to_json(to_variant_object(object(
+  'a', 1,
+  'nested', object('x', 2),
+  'array', array(CAST(object('x', 3) AS OBJECT<x INT>),
+    CAST(NULL AS OBJECT<x INT>)),
+  'map', map('k', object('x', 4)),
+  'struct', named_struct('o', object('x', 5)),
+  'null', CAST(NULL AS STRING))));
+SELECT to_json(to_variant_object(object()));
+SELECT to_json(to_variant_object(CAST(NULL AS OBJECT<a INT>)));
+SELECT to_json(variant_from_arrays(array('o'), array(object('a', 1))));
+SELECT to_json(variant_from_entries(array(named_struct('k', 'o', 'v', object('a', 1)))));
+
+SELECT CAST(
+  parse_json('{"a":1,"b":"x","nested":{"y":2},"extra":true}')
+  AS OBJECT<b STRING, a INT, nested OBJECT<y INT>, missing INT>);
+SELECT typeof(CAST(parse_json('{"a":1}') AS OBJECT<a INT>));
+SELECT variant_get(parse_json('{"a":1,"extra":true}'), '$',
+  'OBJECT<a INT, missing INT>');
+SELECT TRY_CAST(parse_json('{"a":"bad","b":"x"}') AS OBJECT<a INT, b STRING>);
+SELECT TRY_CAST(parse_json('[]') AS OBJECT<a INT>);
+
+-- ASSERT ERROR: ordinary incompatible casts and unsupported OBJECT-to-VARIANT remain rejected.
+SELECT CAST(parse_json('{"a":"bad"}') AS OBJECT<a INT>);
+SELECT CAST(object('a', 1) AS VARIANT);
+SELECT CAST(array(object('a', 1)) AS VARIANT);
+
+-- ASSERT ERROR: Q13 keeps both OBJECT/MAP directions unsupported, including nested casts.
+SELECT CAST(object('a', 1) AS MAP<STRING, INT>);
+SELECT CAST(map('a', 1) AS OBJECT<a INT>);
+SELECT CAST(array(object('a', 1)) AS ARRAY<MAP<STRING, INT>>);
+SELECT CAST(array(map('a', 1)) AS ARRAY<OBJECT<a INT>>);
+
 -- ADD FIELDS preserves by-name OBJECT mapping and fills nullable target-only attributes with NULL.
 SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<c STRING, b INT, a INT> ADD FIELDS);
 SELECT CAST(named_struct('a', '1', 'b', '2')

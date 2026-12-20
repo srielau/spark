@@ -49,7 +49,8 @@ DROP TABLE streaming_sql_object_rename_fields_sink;
 -- STRING and JSON conversions execute on streaming OBJECT values.
 DROP TABLE IF EXISTS streaming_sql_object_string_json_sink;
 CREATE TABLE streaming_sql_object_string_json_sink
-  (id INT, rendered STRING, json STRING, parsed INT, parsed_type STRING) USING parquet;
+  (id INT, rendered STRING, json STRING, parsed INT, parsed_type STRING,
+   variant_json STRING, variant_parsed INT, variant_type STRING) USING parquet;
 CREATE FLOW streaming_sql_object_string_json_flow AS
 INSERT INTO streaming_sql_object_string_json_sink BY NAME
 SELECT
@@ -57,7 +58,10 @@ SELECT
   CAST(object('id', id) AS STRING) AS rendered,
   to_json(object('id', id)) AS json,
   from_json(to_json(object('id', id)), 'OBJECT<id INT>').id AS parsed,
-  typeof(from_json(to_json(object('id', id)), 'OBJECT<id INT>')) AS parsed_type
+  typeof(from_json(to_json(object('id', id)), 'OBJECT<id INT>')) AS parsed_type,
+  to_json(to_variant_object(object('id', id))) AS variant_json,
+  CAST(to_variant_object(object('id', id)) AS OBJECT<id INT>).id AS variant_parsed,
+  typeof(CAST(to_variant_object(object('id', id)) AS OBJECT<id INT>)) AS variant_type
 FROM STREAM(streaming_sql_object_constructor_source);
 REFRESH FLOW streaming_sql_object_string_json_flow;
 SELECT * FROM streaming_sql_object_string_json_sink ORDER BY id;
