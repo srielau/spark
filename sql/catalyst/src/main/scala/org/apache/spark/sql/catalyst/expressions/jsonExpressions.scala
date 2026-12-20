@@ -1762,7 +1762,7 @@ object JsonArray {
    */
   def containsUnsupportedJsonType(dt: DataType): Boolean = dt match {
     case _: GeometryType | _: GeographyType => true
-    case st: StructType => st.exists(f => containsUnsupportedJsonType(f.dataType))
+    case StructLike(fields) => fields.exists(f => containsUnsupportedJsonType(f.dataType))
     case at: ArrayType => containsUnsupportedJsonType(at.elementType)
     case mt: MapType => containsUnsupportedJsonType(mt.valueType)
     case udt: UserDefinedType[_] => containsUnsupportedJsonType(udt.sqlType)
@@ -2887,7 +2887,7 @@ object JsonObjectExpr {
    */
   def containsUnsupportedJsonType(dt: DataType): Boolean = dt match {
     case _: GeometryType | _: GeographyType => true
-    case st: StructType => st.exists(f => containsUnsupportedJsonType(f.dataType))
+    case StructLike(fields) => fields.exists(f => containsUnsupportedJsonType(f.dataType))
     case at: ArrayType => containsUnsupportedJsonType(at.elementType)
     case mt: MapType => containsUnsupportedJsonType(mt.valueType)
     case udt: UserDefinedType[_] => containsUnsupportedJsonType(udt.sqlType)
