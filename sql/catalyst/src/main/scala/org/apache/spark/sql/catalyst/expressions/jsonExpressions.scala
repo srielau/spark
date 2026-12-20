@@ -2199,7 +2199,7 @@ case class JsonToStructs(
         "the from_json function")
     }
     nullableSchema match {
-      case _: StructType | _: ArrayType | _: MapType | _: VariantType =>
+      case _: StructType | _: SqlObjectType | _: ArrayType | _: MapType | _: VariantType =>
         val checkResult = ExprUtils.checkJsonSchema(nullableSchema)
         if (checkResult.isFailure) checkResult else super.checkInputDataTypes()
       case _ =>
@@ -2311,7 +2311,7 @@ case class StructsToJson(
   private lazy val inputSchema = child.dataType
 
   override def checkInputDataTypes(): TypeCheckResult = inputSchema match {
-    case dt @ (_: StructType | _: MapType | _: ArrayType | _: VariantType) =>
+    case dt @ (_: StructType | _: SqlObjectType | _: MapType | _: ArrayType | _: VariantType) =>
       JacksonUtils.verifyType(prettyName, dt)
     case _ =>
       DataTypeMismatch(

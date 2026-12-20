@@ -49,7 +49,7 @@ class JacksonGenerator(
 
   // `JackGenerator` can only be initialized with a `StructType`, a `MapType`, a `ArrayType` or a
   // `VariantType`.
-  require(dataType.isInstanceOf[StructType] || dataType.isInstanceOf[MapType]
+  require(StructLike.unapply(dataType).isDefined || dataType.isInstanceOf[MapType]
     || dataType.isInstanceOf[ArrayType] || dataType.isInstanceOf[VariantType],
     s"JacksonGenerator only supports to be initialized with a ${StructType.simpleString}, " +
       s"${MapType.simpleString}, ${ArrayType.simpleString} or ${VariantType.simpleString} but " +
@@ -57,7 +57,7 @@ class JacksonGenerator(
 
   // `ValueWriter`s for all fields of the schema
   private lazy val rootFieldWriters: Array[ValueWriter] = dataType match {
-    case st: StructType => st.map(_.dataType).map(makeWriter).toArray
+    case StructLike(fields) => fields.map(_.dataType).map(makeWriter)
     case _ => throw QueryExecutionErrors.initialTypeNotTargetDataTypeError(
       dataType, StructType.simpleString)
   }
@@ -65,7 +65,7 @@ class JacksonGenerator(
   // `ValueWriter` for array data storing rows of the schema.
   private lazy val arrElementWriter: ValueWriter = dataType match {
     case at: ArrayType => makeWriter(at.elementType)
-    case _: StructType | _: MapType => makeWriter(dataType)
+    case StructLike(_) | _: MapType => makeWriter(dataType)
     case _ => throw QueryExecutionErrors.initialTypeNotTargetDataTypesError(dataType)
   }
 
@@ -212,7 +212,8 @@ class JacksonGenerator(
       (row: SpecializedGetters, ordinal: Int) =>
         gen.writeNumber(row.getDecimal(ordinal, dt.precision, dt.scale).toJavaBigDecimal)
 
-    case st: StructType =>
+    case StructLike(fields) =>
+      val st = StructType(fields)
       val fieldWriters = st.map(_.dataType).map(makeWriter)
       (row: SpecializedGetters, ordinal: Int) =>
         writeObject(writeFields(row.getStruct(ordinal, st.length), st, fieldWriters))
@@ -327,7 +328,7 @@ class JacksonGenerator(
     writeObject(writeFields(
       fieldWriters = rootFieldWriters.toImmutableArraySeq,
       row = row,
-      schema = dataType.asInstanceOf[StructType]))
+      schema = StructType(StructLike.unapply(dataType).get)))
   }
 
   /**

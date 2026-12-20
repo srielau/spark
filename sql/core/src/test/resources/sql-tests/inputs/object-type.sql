@@ -36,6 +36,43 @@ SELECT typeof(CAST(NULL AS STRUCT<A INT, a INT, `` INT>));
 -- Constructor forms preserve attribute order and independent value types.
 SET spark.sql.objectType.enabled=true;
 SET spark.sql.caseSensitive=false;
+
+-- OBJECT uses STRUCT rendering for STRING and STRUCT semantics for JSON text (SPARK-62174).
+SELECT CAST(object('a', 1, 'b', 'x') AS STRING);
+SELECT CAST(object('n', object('x', 1), 'v', CAST(NULL AS STRING)) AS STRING);
+SELECT CAST(object() AS STRING);
+SELECT CAST(CAST(NULL AS OBJECT<a INT>) AS STRING);
+SELECT CAST(named_struct('a', 1, 'b', 'x') AS STRING);
+
+SELECT to_json(object('a', 1, 'b', 'x'));
+SELECT to_json(object(
+  'o', object('x', 1),
+  'a', array(CAST(object('x', 2) AS OBJECT<x INT>), CAST(NULL AS OBJECT<x INT>)),
+  'm', map('k', object('x', 3)),
+  's', named_struct('o', object('x', 4))));
+SELECT to_json(object('empty', object(), 'null', CAST(NULL AS OBJECT<x INT>)));
+SELECT to_json(CAST(NULL AS OBJECT<a INT>));
+SELECT to_json(named_struct('a', 1, 'b', 'x'));
+
+SELECT from_json('{"a":1,"b":"x"}', 'OBJECT<a INT, b STRING>');
+SELECT from_json('{"b":"x","a":1}', 'OBJECT<a INT, b STRING>');
+SELECT from_json('{"a":1}', 'OBJECT<a INT, b STRING>');
+SELECT from_json('{"a":1,"b":"x","c":true}', 'OBJECT<a INT, b STRING>');
+SELECT from_json('{"n":{"x":1}}', 'OBJECT<n OBJECT<x INT>>');
+SELECT from_json('{"a":null}', 'OBJECT<a INT>');
+SELECT from_json(CAST(NULL AS STRING), 'OBJECT<a INT>');
+SELECT from_json('{', 'OBJECT<a INT>');
+SELECT from_json('{', 'OBJECT<a INT>', map('mode', 'FAILFAST'));
+SELECT from_json('{"d":"31/12/2026"}', 'OBJECT<d DATE>',
+  map('dateFormat', 'dd/MM/yyyy'));
+SELECT from_json('{"a":1}', 'STRUCT<a: INT>');
+
+SELECT from_json(to_json(object('a', 1, 'n', object('x', 2))),
+  'OBJECT<a INT, n OBJECT<x INT>>');
+SELECT typeof(from_json(to_json(object('a', 1)), 'OBJECT<a INT>'));
+
+-- ASSERT ERROR: direct STRING-to-OBJECT CAST remains unsupported.
+SELECT CAST('{"a":1}' AS OBJECT<a INT>);
 SET spark.sql.ansi.enabled=true;
 SELECT typeof(object('a', 1, 'b', 2.0));
 SELECT object('a', 1, 'b', 2);

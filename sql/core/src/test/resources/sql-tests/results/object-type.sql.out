@@ -194,6 +194,228 @@ spark.sql.caseSensitive	false
 
 
 -- !query
+SELECT CAST(object('a', 1, 'b', 'x') AS STRING)
+-- !query schema
+struct<CAST(object(a, 1, b, x) AS STRING):string>
+-- !query output
+{1, x}
+
+
+-- !query
+SELECT CAST(object('n', object('x', 1), 'v', CAST(NULL AS STRING)) AS STRING)
+-- !query schema
+struct<CAST(object(n, object(x, 1), v, CAST(NULL AS STRING)) AS STRING):string>
+-- !query output
+{{1}, null}
+
+
+-- !query
+SELECT CAST(object() AS STRING)
+-- !query schema
+struct<CAST(object() AS STRING):string>
+-- !query output
+{}
+
+
+-- !query
+SELECT CAST(CAST(NULL AS OBJECT<a INT>) AS STRING)
+-- !query schema
+struct<CAST(CAST(NULL AS OBJECT<a: INT>) AS STRING):string>
+-- !query output
+NULL
+
+
+-- !query
+SELECT CAST(named_struct('a', 1, 'b', 'x') AS STRING)
+-- !query schema
+struct<CAST(named_struct(a, 1, b, x) AS STRING):string>
+-- !query output
+{1, x}
+
+
+-- !query
+SELECT to_json(object('a', 1, 'b', 'x'))
+-- !query schema
+struct<to_json(object(a, 1, b, x)):string>
+-- !query output
+{"a":1,"b":"x"}
+
+
+-- !query
+SELECT to_json(object(
+  'o', object('x', 1),
+  'a', array(CAST(object('x', 2) AS OBJECT<x INT>), CAST(NULL AS OBJECT<x INT>)),
+  'm', map('k', object('x', 3)),
+  's', named_struct('o', object('x', 4))))
+-- !query schema
+struct<to_json(object(o, object(x, 1), a, array(CAST(object(x, 2) AS OBJECT<x: INT>), CAST(NULL AS OBJECT<x: INT>)), m, map(k, object(x, 3)), s, named_struct(o, object(x, 4)))):string>
+-- !query output
+{"o":{"x":1},"a":[{"x":2},null],"m":{"k":{"x":3}},"s":{"o":{"x":4}}}
+
+
+-- !query
+SELECT to_json(object('empty', object(), 'null', CAST(NULL AS OBJECT<x INT>)))
+-- !query schema
+struct<to_json(object(empty, object(), null, CAST(NULL AS OBJECT<x: INT>))):string>
+-- !query output
+{"empty":{}}
+
+
+-- !query
+SELECT to_json(CAST(NULL AS OBJECT<a INT>))
+-- !query schema
+struct<to_json(CAST(NULL AS OBJECT<a: INT>)):string>
+-- !query output
+NULL
+
+
+-- !query
+SELECT to_json(named_struct('a', 1, 'b', 'x'))
+-- !query schema
+struct<to_json(named_struct(a, 1, b, x)):string>
+-- !query output
+{"a":1,"b":"x"}
+
+
+-- !query
+SELECT from_json('{"a":1,"b":"x"}', 'OBJECT<a INT, b STRING>')
+-- !query schema
+struct<from_json({"a":1,"b":"x"}):object<a:int,b:string>>
+-- !query output
+{"a":1,"b":"x"}
+
+
+-- !query
+SELECT from_json('{"b":"x","a":1}', 'OBJECT<a INT, b STRING>')
+-- !query schema
+struct<from_json({"b":"x","a":1}):object<a:int,b:string>>
+-- !query output
+{"a":1,"b":"x"}
+
+
+-- !query
+SELECT from_json('{"a":1}', 'OBJECT<a INT, b STRING>')
+-- !query schema
+struct<from_json({"a":1}):object<a:int,b:string>>
+-- !query output
+{"a":1,"b":null}
+
+
+-- !query
+SELECT from_json('{"a":1,"b":"x","c":true}', 'OBJECT<a INT, b STRING>')
+-- !query schema
+struct<from_json({"a":1,"b":"x","c":true}):object<a:int,b:string>>
+-- !query output
+{"a":1,"b":"x"}
+
+
+-- !query
+SELECT from_json('{"n":{"x":1}}', 'OBJECT<n OBJECT<x INT>>')
+-- !query schema
+struct<from_json({"n":{"x":1}}):object<n:object<x:int>>>
+-- !query output
+{"n":{"x":1}}
+
+
+-- !query
+SELECT from_json('{"a":null}', 'OBJECT<a INT>')
+-- !query schema
+struct<from_json({"a":null}):object<a:int>>
+-- !query output
+{"a":null}
+
+
+-- !query
+SELECT from_json(CAST(NULL AS STRING), 'OBJECT<a INT>')
+-- !query schema
+struct<from_json(CAST(NULL AS STRING)):object<a:int>>
+-- !query output
+NULL
+
+
+-- !query
+SELECT from_json('{', 'OBJECT<a INT>')
+-- !query schema
+struct<from_json({):object<a:int>>
+-- !query output
+{"a":null}
+
+
+-- !query
+SELECT from_json('{', 'OBJECT<a INT>', map('mode', 'FAILFAST'))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "MALFORMED_RECORD_IN_PARSING.WITHOUT_SUGGESTION",
+  "sqlState" : "22023",
+  "messageParameters" : {
+    "badRecord" : "[null]",
+    "failFastMode" : "FAILFAST"
+  }
+}
+
+
+-- !query
+SELECT from_json('{"d":"31/12/2026"}', 'OBJECT<d DATE>',
+  map('dateFormat', 'dd/MM/yyyy'))
+-- !query schema
+struct<from_json({"d":"31/12/2026"}):object<d:date>>
+-- !query output
+{"d":2026-12-31}
+
+
+-- !query
+SELECT from_json('{"a":1}', 'STRUCT<a: INT>')
+-- !query schema
+struct<from_json({"a":1}):struct<a:int>>
+-- !query output
+{"a":1}
+
+
+-- !query
+SELECT from_json(to_json(object('a', 1, 'n', object('x', 2))),
+  'OBJECT<a INT, n OBJECT<x INT>>')
+-- !query schema
+struct<from_json(to_json(object(a, 1, n, object(x, 2)))):object<a:int,n:object<x:int>>>
+-- !query output
+{"a":1,"n":{"x":2}}
+
+
+-- !query
+SELECT typeof(from_json(to_json(object('a', 1)), 'OBJECT<a INT>'))
+-- !query schema
+struct<typeof(from_json(to_json(object(a, 1)))):string>
+-- !query output
+object<a:int>
+
+
+-- !query
+SELECT CAST('{"a":1}' AS OBJECT<a INT>)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST({\"a\":1} AS OBJECT<a: INT>)\"",
+    "srcType" : "\"STRING\"",
+    "targetType" : "\"OBJECT<a: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 39,
+    "fragment" : "CAST('{\"a\":1}' AS OBJECT<a INT>)"
+  } ]
+}
+
+
+-- !query
 SET spark.sql.ansi.enabled=true
 -- !query schema
 struct<key:string,value:string>
