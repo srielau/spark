@@ -384,12 +384,16 @@ object Cast extends QueryErrorsBase {
       to: DataType,
       canCast: (DataType, DataType) => Boolean,
       addFields: Boolean = false,
+      renameFields: Boolean = false,
       analyzedSourceOrdinals: Option[ObjectSourceOrdinals] = None): Option[ObjectSourceOrdinals] = {
     val sourceOrdinalsByType =
       mutable.Map.empty[(DataType, SqlObjectType), Array[Int]]
     analyzedSourceOrdinals.foreach(sourceOrdinalsByType ++= _)
 
-    def sourceOrdinals(from: DataType, to: SqlObjectType): Option[Array[Int]] = {
+    def sourceOrdinals(
+        from: DataType,
+        to: SqlObjectType,
+        renameFieldsAtThisLevel: Boolean): Option[Array[Int]] = {
       sourceOrdinalsByType.get((from, to)).orElse {
         if (analyzedSourceOrdinals.isDefined) {
           None
@@ -399,7 +403,8 @@ object Cast extends QueryErrorsBase {
             case o: SqlObjectType => o.fields
             case _ => Array.empty[StructField]
           }
-          objectSourceOrdinals(fromFields, to, addFields).map { sourceOrdinals =>
+          objectSourceOrdinals(
+            fromFields, to, addFields, renameFieldsAtThisLevel).map { sourceOrdinals =>
             sourceOrdinalsByType((from, to)) = sourceOrdinals
             sourceOrdinals
           }
@@ -407,16 +412,19 @@ object Cast extends QueryErrorsBase {
       }
     }
 
-    def hasMatchingObjectShape(from: DataType, to: DataType): Boolean = (from, to) match {
+    def hasMatchingObjectShape(
+        from: DataType,
+        to: DataType,
+        renameFieldsAtThisLevel: Boolean = false): Boolean = (from, to) match {
       case (f: StructType, t: SqlObjectType) =>
-        sourceOrdinals(f, t).exists { sourceOrdinals =>
+        sourceOrdinals(f, t, renameFieldsAtThisLevel).exists { sourceOrdinals =>
           sourceOrdinals.zip(t.fields).forall { case (sourceOrdinal, toField) =>
             sourceOrdinal < 0 ||
               hasMatchingObjectShape(f(sourceOrdinal).dataType, toField.dataType)
           }
         }
       case (f: SqlObjectType, t: SqlObjectType) =>
-        sourceOrdinals(f, t).exists { sourceOrdinals =>
+        sourceOrdinals(f, t, renameFieldsAtThisLevel).exists { sourceOrdinals =>
           sourceOrdinals.zip(t.fields).forall { case (sourceOrdinal, toField) =>
             sourceOrdinal < 0 ||
               hasMatchingObjectShape(f.fields(sourceOrdinal).dataType, toField.dataType)
@@ -490,7 +498,7 @@ object Cast extends QueryErrorsBase {
     }
 
     Option.when(
-      hasMatchingObjectShape(from, to) &&
+      hasMatchingObjectShape(from, to, renameFields) &&
         canCast(sourceObjectToStruct(from, to), objectToStruct(to)))(
       sourceOrdinalsByType.toMap)
   }
@@ -501,9 +509,12 @@ object Cast extends QueryErrorsBase {
   private def objectSourceOrdinals(
       fromFields: Array[StructField],
       to: SqlObjectType,
-      addFields: Boolean = false): Option[Array[Int]] = {
+      addFields: Boolean = false,
+      renameFields: Boolean = false): Option[Array[Int]] = {
     val resolver = SQLConf.get.resolver
-    if (!addFields) {
+    if (renameFields) {
+      Option.when(fromFields.length == to.fields.length)(fromFields.indices.toArray)
+    } else if (!addFields) {
       val sourceOrdinals = to.fields.map { toField =>
         fromFields.indexWhere(fromField => resolver(fromField.name, toField.name))
       }
@@ -1248,6 +1259,7 @@ case class Cast(
 
   private var analyzedObjectSourceOrdinals: Option[Cast.ObjectSourceOrdinals] = None
   private var addFields: Boolean = false
+  private var renameFields: Boolean = false
 
   private def copyObjectState(cast: Cast): Cast = {
     cast.analyzedObjectSourceOrdinals = analyzedObjectSourceOrdinals.filter { _ =>
@@ -1256,6 +1268,7 @@ case class Cast(
         cast.dataType == dataType
     }
     cast.addFields = addFields
+    cast.renameFields = renameFields
     cast
   }
 
@@ -1265,6 +1278,13 @@ case class Cast(
   }
 
   private[sql] def hasAddFields: Boolean = addFields
+
+  private[sql] def setRenameFields(): this.type = {
+    renameFields = true
+    this
+  }
+
+  private[sql] def hasRenameFields: Boolean = renameFields
 
   private[sql] def copyObjectCast(
       child: Expression = this.child,
@@ -1375,8 +1395,10 @@ case class Cast(
            (_: StructType, _: SqlObjectType) => true
       case _ => false
     }
-    val validAddFields = !hasAddFields ||
-      (!isTryCast && dataType.isInstanceOf[SqlObjectType] && explicitObjectCast)
+    val hasFieldsModifier = hasAddFields || hasRenameFields
+    val validFieldsModifier = !hasFieldsModifier ||
+      (!(hasAddFields && hasRenameFields) &&
+        !isTryCast && dataType.isInstanceOf[SqlObjectType] && explicitObjectCast)
     val canCastFn: (DataType, DataType) => Boolean = evalMode match {
       case EvalMode.LEGACY => Cast.canCast
       case EvalMode.ANSI => Cast.canAnsiCast
@@ -1385,7 +1407,7 @@ case class Cast(
         errorClass = "_LEGACY_ERROR_TEMP_3232",
         messageParameters = Map("other" -> other.toString))
     }
-    val canCast = if (!validAddFields) {
+    val canCast = if (!validFieldsModifier) {
       false
     } else if (containsTag(Cast.OBJECT_ASSIGNMENT)) {
       val assignmentCastFn = if (containsTag(Cast.BY_TABLE_INSERTION)) {
@@ -1407,6 +1429,7 @@ case class Cast(
         dataType,
         canCastFn,
         addFields = hasAddFields,
+        renameFields = hasRenameFields,
         analyzedSourceOrdinals = analyzedObjectSourceOrdinals).exists { sourceOrdinals =>
         analyzedObjectSourceOrdinals = Some(sourceOrdinals)
         true
@@ -3592,10 +3615,12 @@ case class Cast(
     "try_cast"
   }
 
-  private def addFieldsSql: String = if (hasAddFields) " ADD FIELDS" else ""
+  private def fieldsModifierSql: String =
+    (if (hasAddFields) " ADD FIELDS" else "") +
+      (if (hasRenameFields) " RENAME FIELDS" else "")
 
   override def toString: String = {
-    s"$prettyName($child as ${dataType.simpleString}$addFieldsSql)"
+    s"$prettyName($child as ${dataType.simpleString}$fieldsModifierSql)"
   }
 
   override def sql: String = dataType match {
@@ -3604,7 +3629,7 @@ case class Cast(
     // back to SQL query string.
     case _: ArrayType | _: MapType | _: StructType => child.sql
     case _ =>
-      s"${prettyName.toUpperCase(Locale.ROOT)}(${child.sql} AS ${dataType.sql}$addFieldsSql)"
+      s"${prettyName.toUpperCase(Locale.ROOT)}(${child.sql} AS ${dataType.sql}$fieldsModifierSql)"
   }
 }
 

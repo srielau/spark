@@ -2944,6 +2944,253 @@ org.apache.spark.sql.catalyst.ExtendedAnalysisException
 
 
 -- !query
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<x INT, y INT> RENAME FIELDS)
+-- !query schema
+struct<CAST(object(a, 1, b, 2) AS OBJECT<x: INT, y: INT> RENAME FIELDS):object<x:int,y:int>>
+-- !query output
+{"x":1,"y":2}
+
+
+-- !query
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<b INT, a INT> RENAME FIELDS)
+-- !query schema
+struct<CAST(object(a, 1, b, 2) AS OBJECT<b: INT, a: INT> RENAME FIELDS):object<b:int,a:int>>
+-- !query output
+{"b":1,"a":2}
+
+
+-- !query
+SELECT CAST(named_struct('left', '3', 'right', '4')
+  AS OBJECT<x INT, y INT> RENAME FIELDS)
+-- !query schema
+struct<CAST(named_struct(left, 3, right, 4) AS OBJECT<x: INT, y: INT> RENAME FIELDS):object<x:int,y:int>>
+-- !query output
+{"x":3,"y":4}
+
+
+-- !query
+SELECT CAST(object() AS OBJECT<> RENAME FIELDS)
+-- !query schema
+struct<CAST(object() AS OBJECT<> RENAME FIELDS):object<>>
+-- !query output
+{}
+
+
+-- !query
+SELECT CAST(CAST(NULL AS OBJECT<a STRING>) AS OBJECT<x INT> RENAME FIELDS)
+-- !query schema
+struct<CAST(CAST(NULL AS OBJECT<a: STRING>) AS OBJECT<x: INT> RENAME FIELDS):object<x:int>>
+-- !query output
+NULL
+
+
+-- !query
+SELECT CAST(object('a', CAST(NULL AS STRING), 'b', '2')
+  AS OBJECT<x INT, y INT> RENAME FIELDS)
+-- !query schema
+struct<CAST(object(a, CAST(NULL AS STRING), b, 2) AS OBJECT<x: INT, y: INT> RENAME FIELDS):object<x:int,y:int>>
+-- !query output
+{"x":null,"y":2}
+
+
+-- !query
+SELECT CAST(object('outer', object('a', '5', 'b', '6'))
+  AS OBJECT<renamed STRUCT<a: INT, b: INT>> RENAME FIELDS)
+-- !query schema
+struct<CAST(object(outer, object(a, 5, b, 6)) AS OBJECT<renamed: STRUCT<a: INT, b: INT>> RENAME FIELDS):object<renamed:struct<a:int,b:int>>>
+-- !query output
+{"renamed":{"a":5,"b":6}}
+
+
+-- !query
+SELECT CAST(object('outer', named_struct('a', '7', 'b', '8'))
+  AS OBJECT<renamed OBJECT<a INT, b INT>> RENAME FIELDS)
+-- !query schema
+struct<CAST(object(outer, named_struct(a, 7, b, 8)) AS OBJECT<renamed: OBJECT<a: INT, b: INT>> RENAME FIELDS):object<renamed:object<a:int,b:int>>>
+-- !query output
+{"renamed":{"a":7,"b":8}}
+
+
+-- !query
+SELECT CAST(object('text', '1970-01-01 00:00:00')
+  AS OBJECT<ts TIMESTAMP> RENAME FIELDS)
+-- !query schema
+struct<CAST(object(text, 1970-01-01 00:00:00) AS OBJECT<ts: TIMESTAMP> RENAME FIELDS):object<ts:timestamp>>
+-- !query output
+{"ts":1970-01-01 00:00:00}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS OBJECT<x INT, y INT> RENAME FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, 1) AS OBJECT<x: INT, y: INT> RENAME FIELDS)\"",
+    "srcType" : "\"OBJECT<a: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<x: INT, y: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 67,
+    "fragment" : "CAST(object('a', '1') AS OBJECT<x INT, y INT> RENAME FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<x INT> RENAME FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, 1, b, 2) AS OBJECT<x: INT> RENAME FIELDS)\"",
+    "srcType" : "\"OBJECT<a: STRING NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<x: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 70,
+    "fragment" : "CAST(object('a', '1', 'b', '2') AS OBJECT<x INT> RENAME FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', array(1), 'b', '2') AS OBJECT<x INT, y INT> RENAME FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(object(a, array(1), b, 2) AS OBJECT<x: INT, y: INT> RENAME FIELDS)\"",
+    "srcType" : "\"OBJECT<a: ARRAY<INT> NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<x: INT, y: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 82,
+    "fragment" : "CAST(object('a', array(1), 'b', '2') AS OBJECT<x INT, y INT> RENAME FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(1 AS OBJECT<x INT> RENAME FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(1 AS OBJECT<x: INT> RENAME FIELDS)\"",
+    "srcType" : "\"INT\"",
+    "targetType" : "\"OBJECT<x: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 45,
+    "fragment" : "CAST(1 AS OBJECT<x INT> RENAME FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS STRUCT<x: INT> RENAME FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "_LEGACY_ERROR_TEMP_0035",
+  "messageParameters" : {
+    "message" : "RENAME FIELDS is only supported for OBJECT targets"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 61,
+    "fragment" : "CAST(object('a', '1') AS STRUCT<x: INT> RENAME FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT TRY_CAST(object('a', '1') AS OBJECT<x INT> RENAME FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "_LEGACY_ERROR_TEMP_0035",
+  "messageParameters" : {
+    "message" : "RENAME FIELDS is not supported for TRY_CAST"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 64,
+    "fragment" : "TRY_CAST(object('a', '1') AS OBJECT<x INT> RENAME FIELDS)"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS OBJECT<x INT> ADD FIELDS RENAME FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "PARSE_SYNTAX_ERROR",
+  "sqlState" : "42601",
+  "messageParameters" : {
+    "error" : "'RENAME'",
+    "hint" : ": missing ')'"
+  }
+}
+
+
+-- !query
+SELECT CAST(object('a', '1') AS OBJECT<x INT> RENAME FIELDS ADD FIELDS)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.parser.ParseException
+{
+  "errorClass" : "PARSE_SYNTAX_ERROR",
+  "sqlState" : "42601",
+  "messageParameters" : {
+    "error" : "'ADD'",
+    "hint" : ": missing ')'"
+  }
+}
+
+
+-- !query
 SET spark.sql.caseSensitive=false
 -- !query schema
 struct<key:string,value:string>

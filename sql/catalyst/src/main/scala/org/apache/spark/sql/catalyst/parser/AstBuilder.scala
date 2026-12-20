@@ -4149,21 +4149,25 @@ class AstBuilder extends DataTypeAstBuilder
     val rawDataType = typedVisit[DataType](ctx.dataType())
     val dataType = CharVarcharUtils.replaceCharVarcharWithStringForCast(rawDataType)
     val addFields = ctx.ADD() != null
+    val renameFields = ctx.RENAME() != null
+    val fieldsModifier = if (addFields) "ADD FIELDS" else "RENAME FIELDS"
     ctx.name.getType match {
       case SqlBaseParser.CAST =>
-        if (addFields && !dataType.isInstanceOf[SqlObjectType]) {
-          operationNotAllowed("ADD FIELDS is only supported for OBJECT targets", ctx)
+        if ((addFields || renameFields) && !dataType.isInstanceOf[SqlObjectType]) {
+          operationNotAllowed(s"$fieldsModifier is only supported for OBJECT targets", ctx)
         }
         val cast = Cast(expression(ctx.expression), dataType)
         if (addFields) {
           cast.setAddFields()
+        } else if (renameFields) {
+          cast.setRenameFields()
         }
         cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
         cast
 
       case SqlBaseParser.TRY_CAST =>
-        if (addFields) {
-          operationNotAllowed("ADD FIELDS is not supported for TRY_CAST", ctx)
+        if (addFields || renameFields) {
+          operationNotAllowed(s"$fieldsModifier is not supported for TRY_CAST", ctx)
         }
         val cast = Cast(expression(ctx.expression), dataType, evalMode = EvalMode.TRY)
         cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())

@@ -485,8 +485,25 @@ class ExpressionParserSuite extends AnalysisTest {
       Seq(
         "try_cast(a as object<a int> add fields)",
         "cast(a as struct<a: int> add fields)",
-        "cast(a as object<a int> rename fields)",
         "cast(a as object<a int> add fields rename fields)").foreach(parseException)
+    }
+  }
+
+  test("SPARK-62173: CAST to OBJECT with RENAME FIELDS") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val cast = defaultParser
+        .parseExpression("cast(a as object<b int, a int> rename fields)")
+        .asInstanceOf[Cast]
+      assert(cast.hasRenameFields)
+      assert(!cast.hasAddFields)
+      assert(cast.sql.endsWith(" RENAME FIELDS)"))
+      assert(cast.toString.endsWith(" RENAME FIELDS)"))
+
+      Seq(
+        "try_cast(a as object<a int> rename fields)",
+        "cast(a as struct<a: int> rename fields)",
+        "cast(a as object<a int> add fields rename fields)",
+        "cast(a as object<a int> rename fields add fields)").foreach(parseException)
     }
   }
 

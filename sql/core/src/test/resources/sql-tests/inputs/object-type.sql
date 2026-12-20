@@ -366,6 +366,33 @@ SELECT CAST(object('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT CAST(named_struct('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT TRY_CAST(object('A', 'bad', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS);
+
+-- RENAME FIELDS maps source ordinals to target ordinals and casts each value.
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<x INT, y INT> RENAME FIELDS);
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<b INT, a INT> RENAME FIELDS);
+SELECT CAST(named_struct('left', '3', 'right', '4')
+  AS OBJECT<x INT, y INT> RENAME FIELDS);
+SELECT CAST(object() AS OBJECT<> RENAME FIELDS);
+SELECT CAST(CAST(NULL AS OBJECT<a STRING>) AS OBJECT<x INT> RENAME FIELDS);
+SELECT CAST(object('a', CAST(NULL AS STRING), 'b', '2')
+  AS OBJECT<x INT, y INT> RENAME FIELDS);
+SELECT CAST(object('outer', object('a', '5', 'b', '6'))
+  AS OBJECT<renamed STRUCT<a: INT, b: INT>> RENAME FIELDS);
+SELECT CAST(object('outer', named_struct('a', '7', 'b', '8'))
+  AS OBJECT<renamed OBJECT<a INT, b INT>> RENAME FIELDS);
+SELECT CAST(object('text', '1970-01-01 00:00:00')
+  AS OBJECT<ts TIMESTAMP> RENAME FIELDS);
+
+-- ASSERT ERROR: RENAME FIELDS requires equal degree, compatible child casts, an OBJECT target,
+-- CAST rather than TRY_CAST, and no second modifier.
+SELECT CAST(object('a', '1') AS OBJECT<x INT, y INT> RENAME FIELDS);
+SELECT CAST(object('a', '1', 'b', '2') AS OBJECT<x INT> RENAME FIELDS);
+SELECT CAST(object('a', array(1), 'b', '2') AS OBJECT<x INT, y INT> RENAME FIELDS);
+SELECT CAST(1 AS OBJECT<x INT> RENAME FIELDS);
+SELECT CAST(object('a', '1') AS STRUCT<x: INT> RENAME FIELDS);
+SELECT TRY_CAST(object('a', '1') AS OBJECT<x INT> RENAME FIELDS);
+SELECT CAST(object('a', '1') AS OBJECT<x INT> ADD FIELDS RENAME FIELDS);
+SELECT CAST(object('a', '1') AS OBJECT<x INT> RENAME FIELDS ADD FIELDS);
 SET spark.sql.caseSensitive=false;
 SELECT CAST(named_struct('A', '1', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT TRY_CAST(object('A', 'bad', 'b', '2') AS OBJECT<B INT, a INT>);

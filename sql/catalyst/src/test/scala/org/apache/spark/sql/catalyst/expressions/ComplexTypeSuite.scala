@@ -1781,6 +1781,152 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     }
   }
 
+  test("SPARK-62173: explicit OBJECT cast RENAME FIELDS") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def renameFieldsCast(input: Expression, to: DataType): Cast = {
+      val cast = Cast(input, to, ansiEnabled = true).setRenameFields()
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      cast
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val source = objectType(StructField("a", StringType), StructField("b", StringType))
+      val input = Literal.create(Row("1", "2"), source)
+      val target = objectType(StructField("b", IntegerType), StructField("a", IntegerType))
+      val renamed = renameFieldsCast(input, target)
+      assert(renamed.checkInputDataTypes().isSuccess)
+      assert(renamed.dataType == target)
+      checkEvaluation(renamed, Row(1, 2))
+      checkEvaluation(
+        renameFieldsCast(
+          input,
+          objectType(StructField("a", IntegerType), StructField("b", IntegerType))),
+        Row(1, 2))
+      checkEvaluation(
+        renameFieldsCast(Literal.create(Row(null, "2"), source), target),
+        Row(null, 2))
+      checkEvaluation(renameFieldsCast(Literal.create(null, source), target), null)
+
+      val structSource = StructType(
+        StructField("left", StringType) :: StructField("right", StringType) :: Nil)
+      checkEvaluation(
+        renameFieldsCast(Literal.create(Row("3", "4"), structSource), target),
+        Row(3, 4))
+
+      val empty = objectType()
+      val emptyCast = renameFieldsCast(Literal.create(Row(), empty), empty)
+      assert(emptyCast.checkInputDataTypes().isSuccess)
+      checkEvaluation(emptyCast, Row())
+
+      val nestedObjectSource = objectType(StructField(
+        "outer",
+        objectType(StructField("a", StringType), StructField("b", StringType))))
+      val nestedStructTarget = objectType(StructField(
+        "renamed",
+        StructType(StructField("a", IntegerType) :: StructField("b", IntegerType) :: Nil)))
+      checkEvaluation(
+        renameFieldsCast(
+          Literal.create(Row(Row("5", "6")), nestedObjectSource),
+          nestedStructTarget),
+        Row(Row(5, 6)))
+
+      val nestedStructSource = objectType(StructField(
+        "outer",
+        StructType(StructField("a", StringType) :: StructField("b", StringType) :: Nil)))
+      val nestedObjectTarget = objectType(StructField(
+        "renamed",
+        objectType(StructField("a", IntegerType), StructField("b", IntegerType))))
+      checkEvaluation(
+        renameFieldsCast(
+          Literal.create(Row(Row("7", "8")), nestedStructSource),
+          nestedObjectTarget),
+        Row(Row(7, 8)))
+
+      val nestedRenamedTarget = objectType(StructField(
+        "renamed",
+        objectType(StructField("x", IntegerType), StructField("y", IntegerType))))
+      assert(
+        renameFieldsCast(
+          Literal.create(Row(Row("5", "6")), nestedObjectSource),
+          nestedRenamedTarget).checkInputDataTypes().isFailure)
+
+      Seq(
+        objectType(StructField("x", IntegerType)),
+        objectType(
+          StructField("x", IntegerType),
+          StructField("y", IntegerType),
+          StructField("z", IntegerType)),
+        objectType(StructField("x", ArrayType(IntegerType)), StructField("y", IntegerType)))
+        .foreach { invalidTarget =>
+          assert(renameFieldsCast(input, invalidTarget).checkInputDataTypes().isFailure)
+        }
+      assert(
+        renameFieldsCast(Literal(1), objectType(StructField("x", IntegerType)))
+          .checkInputDataTypes()
+          .isFailure)
+      assert(
+        renameFieldsCast(input, StructType(StructField("x", IntegerType) :: Nil))
+          .checkInputDataTypes()
+          .isFailure)
+
+      val tryCast = Cast(input, target, evalMode = EvalMode.TRY).setRenameFields()
+      tryCast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      assert(tryCast.checkInputDataTypes().isFailure)
+      val combined = renameFieldsCast(input, target).setAddFields()
+      assert(combined.checkInputDataTypes().isFailure)
+
+      val timestampSource = objectType(StructField("text", StringType))
+      val timestampTarget = objectType(StructField("ts", TimestampType))
+      val timestampCast = renameFieldsCast(
+        Literal.create(Row("1970-01-01 00:00:00"), timestampSource),
+        timestampTarget)
+      assert(timestampCast.checkInputDataTypes().isSuccess)
+      Seq("UTC" -> 0L, "America/Los_Angeles" -> 28800000000L).foreach {
+        case (zoneId, expected) =>
+          val zoned = timestampCast.withTimeZone(zoneId).asInstanceOf[Cast]
+          assert(zoned.hasRenameFields)
+          checkEvaluation(zoned, Row(expected))
+      }
+    }
+  }
+
+  test("SPARK-62173: Cast rebuilds preserve RENAME FIELDS state") {
+    def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
+    def validate(cast: Cast): Cast = {
+      cast.setTagValue(Cast.USER_SPECIFIED_CAST, ())
+      assert(cast.checkInputDataTypes().isSuccess)
+      cast
+    }
+
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      val source = objectType(StructField("a", StringType), StructField("b", StringType))
+      val target = objectType(StructField("x", IntegerType), StructField("y", IntegerType))
+      val cast = validate(
+        Cast(Literal.create(Row("1", "2"), source), target, ansiEnabled = true)
+          .setRenameFields())
+
+      val cloned = cast.clone()
+      assert(cloned.hasRenameFields)
+      assert(cloned.sql.endsWith(" RENAME FIELDS)"))
+      checkEvaluation(cloned, Row(1, 2))
+
+      val newTarget = objectType(StructField("m", LongType), StructField("n", IntegerType))
+      val targetRebuilt = validate(cast.copyObjectCast(dataType = newTarget))
+      assert(targetRebuilt.hasRenameFields)
+      checkEvaluation(targetRebuilt, Row(1L, 2))
+
+      val newSource = objectType(StructField("c", LongType), StructField("d", StringType))
+      val sourceRebuilt = validate(
+        cast.copyObjectCast(child = Literal.create(Row(3L, "4"), newSource)))
+      assert(sourceRebuilt.hasRenameFields)
+      checkEvaluation(sourceRebuilt, Row(3, 4))
+
+      val childRebuilt = cast.withNewChildren(Seq(KnownNotNull(cast.child))).asInstanceOf[Cast]
+      assert(childRebuilt.hasRenameFields)
+      assert(childRebuilt.canonicalized.asInstanceOf[Cast].hasRenameFields)
+    }
+  }
+
   test("SPARK-62170: STRUCT and OBJECT casts preserve time zone semantics") {
     def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
     def explicitCast(input: Expression, to: DataType): Cast = {
