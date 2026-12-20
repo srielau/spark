@@ -2232,15 +2232,48 @@ Distinct
 +- Project [typeof(o#x) AS typeof(o)#x]
    +- SubqueryAlias __auto_generated_subquery_name
       +- Union false, false
-         :- Union false, false
-         :  :- Project [cast(o#x as object<a:bigint>) AS o#x]
-         :  :  +- Project [object(a, 1) AS o#x]
-         :  :     +- OneRowRelation
-         :  +- Project [object(a, cast(2 as bigint)) AS o#x]
+         :- Project [cast(o#x as object<a:bigint>) AS o#x]
+         :  +- Project [object(a, 1) AS o#x]
          :     +- OneRowRelation
+         :- Project [object(a, cast(2 as bigint)) AS o#x]
+         :  +- OneRowRelation
          +- Project [cast(o#x as object<a:bigint>) AS o#x]
             +- Project [object(a, 3) AS o#x]
                +- OneRowRelation
+
+
+-- !query
+SET spark.sql.ansi.enabled=false
+-- !query analysis
+SetCommand (spark.sql.ansi.enabled,Some(false))
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION ALL
+  SELECT object('a', 1) AS o
+  UNION ALL
+  SELECT object('a', 'x') AS o)
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', 'x') AS o
+  UNION ALL
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION ALL
+  SELECT object('a', 1) AS o)
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SET spark.sql.ansi.enabled=true
+-- !query analysis
+SetCommand (spark.sql.ansi.enabled,Some(true))
 
 
 -- !query

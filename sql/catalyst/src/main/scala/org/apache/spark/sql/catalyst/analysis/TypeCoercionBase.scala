@@ -47,10 +47,12 @@ import org.apache.spark.sql.catalyst.plans.logical.{
 }
 import org.apache.spark.sql.catalyst.rules.Rule
 import org.apache.spark.sql.catalyst.trees.CurrentOrigin.withOrigin
+import org.apache.spark.sql.catalyst.trees.TreePattern.UNION
 import org.apache.spark.sql.catalyst.util.ResolveDefaultColumns
 import org.apache.spark.sql.connector.catalog.CatalogV2Implicits.MultipartIdentifierHelper
 import org.apache.spark.sql.errors.DataTypeErrors.cannotMergeIncompatibleDataTypesError
-import org.apache.spark.sql.types.{DataType, NullType, SqlObjectType, StructField}
+import org.apache.spark.sql.types.{ArrayType, DataType, MapType, NullType, SqlObjectType,
+  StructField, StructType}
 
 abstract class TypeCoercionBase extends TypeCoercionHelper {
 
@@ -188,49 +190,127 @@ abstract class TypeCoercionBase extends TypeCoercionHelper {
    */
   object WidenSetOperationTypes extends Rule[LogicalPlan] {
 
-    private[analysis] def findWiderTypeForSetOperation(
-        left: DataType,
-        right: DataType): Option[DataType] = (left, right) match {
-      case (NullType, dataType) => Some(dataType)
-      case (dataType, NullType) => Some(dataType)
-      case (leftObject: SqlObjectType, rightObject: SqlObjectType)
-          if leftObject.fields.length == rightObject.fields.length =>
-        val resolver = conf.resolver
-        leftObject.fields
-          .zip(rightObject.fields)
-          .foldLeft(Option(mutable.ArrayBuffer.empty[StructField])) {
-            case (Some(fields), (leftField, rightField))
-                if resolver(leftField.name, rightField.name) =>
-              findWiderTypeForSetOperation(leftField.dataType, rightField.dataType).map {
-                dataType =>
-                  fields += leftField.copy(
-                    dataType = dataType,
-                    nullable = leftField.nullable || rightField.nullable ||
-                      Cast.forceNullable(leftField.dataType, dataType) ||
-                      Cast.forceNullable(rightField.dataType, dataType))
+    private[analysis] def flattenCompatibleUnions(union: Union): Union = {
+      if (union.byName) {
+        union
+      } else {
+        var changed = false
+        val flattenedChildren = union.children.flatMap {
+          case child: Union
+              if child.byName == union.byName &&
+                child.allowMissingCol == union.allowMissingCol =>
+            changed = true
+            flattenCompatibleUnions(child).children
+          case child => Seq(child)
+        }
+        if (changed) union.copy(children = flattenedChildren) else union
+      }
+    }
+
+    private[analysis] def findWiderCommonTypeForSetOperation(
+        types: Seq[DataType]): Option[DataType] = {
+      if (!types.exists(_.existsRecursively(_.isInstanceOf[SqlObjectType]))) {
+        findWiderCommonType(types)
+      } else {
+        val nonNullTypes = types.filterNot(_ == NullType)
+        if (nonNullTypes.isEmpty) {
+          Some(NullType)
+        } else {
+          nonNullTypes.head match {
+            case _: SqlObjectType if nonNullTypes.forall(_.isInstanceOf[SqlObjectType]) =>
+              val objectTypes = nonNullTypes.map(_.asInstanceOf[SqlObjectType])
+              val firstFields = objectTypes.head.fields
+              if (objectTypes.forall(_.fields.length == firstFields.length)) {
+                firstFields.indices
+                  .foldLeft(Option(mutable.ArrayBuffer.empty[StructField])) {
+                    case (Some(widerFields), index) =>
+                      val fields = objectTypes.map(_.fields(index))
+                      if (fields.tail.forall(field =>
+                          conf.resolver(fields.head.name, field.name))) {
+                        findWiderCommonTypeForSetOperation(fields.map(_.dataType)).map {
+                          widerType =>
+                            widerFields += fields.head.copy(
+                              dataType = widerType,
+                              nullable = fields.exists(field =>
+                                field.nullable ||
+                                  Cast.forceNullable(field.dataType, widerType)))
+                        }
+                      } else {
+                        None
+                      }
+                    case _ => None
+                  }
+                  .map(fields => SqlObjectType(fields.toArray))
+              } else {
+                None
+              }
+            case _: ArrayType if nonNullTypes.forall(_.isInstanceOf[ArrayType]) =>
+              val arrayTypes = nonNullTypes.map(_.asInstanceOf[ArrayType])
+              findWiderCommonTypeForSetOperation(arrayTypes.map(_.elementType)).map { widerType =>
+                ArrayType(
+                  widerType,
+                  arrayTypes.exists(arrayType =>
+                    arrayType.containsNull ||
+                      Cast.forceNullable(arrayType.elementType, widerType)))
+              }
+            case _: MapType if nonNullTypes.forall(_.isInstanceOf[MapType]) =>
+              val mapTypes = nonNullTypes.map(_.asInstanceOf[MapType])
+              findWiderCommonTypeForSetOperation(mapTypes.map(_.keyType))
+                .filter(widerType =>
+                  mapTypes.forall(mapType =>
+                    !Cast.forceNullable(mapType.keyType, widerType)))
+                .flatMap { widerKeyType =>
+                  findWiderCommonTypeForSetOperation(mapTypes.map(_.valueType)).map {
+                    widerValueType =>
+                      MapType(
+                        widerKeyType,
+                        widerValueType,
+                        mapTypes.exists(mapType =>
+                          mapType.valueContainsNull ||
+                            Cast.forceNullable(mapType.valueType, widerValueType)))
+                  }
+                }
+            case _: StructType if nonNullTypes.forall(_.isInstanceOf[StructType]) =>
+              val structTypes = nonNullTypes.map(_.asInstanceOf[StructType])
+              val firstFields = structTypes.head.fields
+              if (structTypes.forall(_.fields.length == firstFields.length)) {
+                firstFields.indices.foldLeft(Option(new StructType())) {
+                  case (Some(widerType), index) =>
+                    val fields = structTypes.map(_.fields(index))
+                    if (fields.tail.forall(field =>
+                        conf.resolver(fields.head.name, field.name))) {
+                      findWiderCommonTypeForSetOperation(fields.map(_.dataType)).map {
+                        widerFieldType =>
+                          widerType.add(
+                            fields.head.name,
+                            widerFieldType,
+                            fields.exists(field =>
+                              field.nullable ||
+                                Cast.forceNullable(field.dataType, widerFieldType)))
+                      }
+                    } else {
+                      None
+                    }
+                  case _ => None
+                }
+              } else {
+                None
               }
             case _ => None
           }
-          .map(fields => SqlObjectType(fields.toArray))
-      case (_: SqlObjectType, _) | (_, _: SqlObjectType) => None
-      case _ =>
-        findWiderTypeForTwo(left, right)
-          .orElse(findTypeForComplex(left, right, findWiderTypeForSetOperation))
-    }
-
-    private def findWiderCommonTypeForSetOperation(types: Seq[DataType]): Option[DataType] = {
-      if (types.exists(_.existsRecursively(_.isInstanceOf[SqlObjectType]))) {
-        types.tail.foldLeft[Option[DataType]](Some(types.head)) {
-          case (Some(left), right) => findWiderTypeForSetOperation(left, right)
-          case _ => None
         }
-      } else {
-        findWiderCommonType(types)
       }
     }
 
     override def apply(plan: LogicalPlan): LogicalPlan = {
-      plan resolveOperatorsUpWithNewOutput {
+      val flattenedPlan = plan.resolveOperatorsDownWithPruning(
+        _.containsPattern(UNION)) {
+        case union: Union =>
+          val flattenedUnion = flattenCompatibleUnions(union)
+          if (flattenedUnion.children.forall(_.resolved)) flattenedUnion else union
+      }
+
+      flattenedPlan resolveOperatorsUpWithNewOutput {
         case s @ Except(left, right, isAll)
             if s.childrenResolved &&
             left.output.length == right.output.length && !s.resolved =>
@@ -337,7 +417,7 @@ abstract class TypeCoercionBase extends TypeCoercionHelper {
           changed = true
           val cast = Cast(e, dt, Some(conf.sessionLocalTimeZone))
           if (e.dataType.existsRecursively(_.isInstanceOf[SqlObjectType])) {
-            cast.setTagValue(Cast.OBJECT_SET_OPERATION, ())
+            cast.setObjectSetOperation()
           }
           Alias(cast, e.name)()
         case (e, _) => e

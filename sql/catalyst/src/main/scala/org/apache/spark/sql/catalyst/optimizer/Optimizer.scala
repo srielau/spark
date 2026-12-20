@@ -1877,7 +1877,9 @@ object CollapseProject extends Rule[LogicalPlan] with AliasHelper {
       alwaysInline,
       newPythonUDFEvalTypesInUpperProjects,
       pythonUDFArrowFallbackOnUDT)) match {
-      case p1 @ Project(_, p2: Project) =>
+      case p1 @ Project(_, p2: Project)
+          if !hasObjectSetOperationCast(p1.projectList) &&
+            !hasObjectSetOperationCast(p2.projectList) =>
         mergeProjectExpressions(
           p1.projectList,
           p2.projectList,
@@ -2054,7 +2056,8 @@ object CollapseProject extends Rule[LogicalPlan] with AliasHelper {
     // We can only collapse expressions if all input expressions meet the following criteria:
     // - The input is deterministic.
     // - The input is only consumed once OR the underlying input expression is cheap.
-    consumers
+    !hasObjectSetOperationCast(consumers) &&
+      !hasObjectSetOperationCast(producerMap.values.toSeq) && consumers
       .filter(_.references.exists(producerMap.contains))
       .flatMap(collectReferences)
       .groupBy(identity)
@@ -2067,6 +2070,13 @@ object CollapseProject extends Rule[LogicalPlan] with AliasHelper {
           producer.deterministic &&
             (count == 1 || inline || cheapToInlineProducer(producer, relatedConsumers))
       }
+  }
+
+  private[optimizer] def hasObjectSetOperationCast(expressions: Seq[Expression]): Boolean = {
+    expressions.exists(_.exists {
+      case cast: Cast => cast.hasValidObjectSetOperationProvenance
+      case _ => false
+    })
   }
 
   private object ExtractOnlyRef {
@@ -2962,7 +2972,9 @@ object PushPredicateThroughNonJoin extends Rule[LogicalPlan] with PredicateHelpe
     // matters for non-deterministic expressions, while pushing down predicates changes the order.
     // This also applies to Aggregate.
     case f @ Filter(condition, project @ Project(fields, grandChild))
-      if fields.forall(_.deterministic) && canPushThroughCondition(grandChild, condition) =>
+      if fields.forall(_.deterministic) &&
+        !CollapseProject.hasObjectSetOperationCast(fields) &&
+        canPushThroughCondition(grandChild, condition) =>
       // All of the aliases in the projection
       val aliasMap = getAliasMap(project)
       if (!SQLConf.get.avoidDoubleFilterEval) {

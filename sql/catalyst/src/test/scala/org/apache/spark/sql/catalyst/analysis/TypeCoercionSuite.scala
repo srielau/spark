@@ -1995,6 +1995,15 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
       Union(Seq(relation(objectInt), relation(objectLong), relation(objectInt)))
     checkWidened(threeChildUnion, expectedObject)
 
+    val objectTimestamp = objectType("a", TimestampType)
+    val objectString = objectType("a", StringType)
+    Seq(objectTimestamp, objectInt, objectString).permutations.foreach { types =>
+      val union = types.map[LogicalPlan](dataType => relation(dataType)).reduceLeft {
+        (left, right) => Union(left, right)
+      }
+      checkWidened(union, objectString)
+    }
+
     withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
       val upperObject = objectType("A", IntegerType)
       checkWidened(

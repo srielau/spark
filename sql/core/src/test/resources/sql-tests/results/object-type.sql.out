@@ -2440,6 +2440,48 @@ object<a:bigint>
 
 
 -- !query
+SET spark.sql.ansi.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.ansi.enabled	false
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION ALL
+  SELECT object('a', 1) AS o
+  UNION ALL
+  SELECT object('a', 'x') AS o)
+-- !query schema
+struct<typeof(o):string>
+-- !query output
+object<a:string>
+
+
+-- !query
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', 'x') AS o
+  UNION ALL
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION ALL
+  SELECT object('a', 1) AS o)
+-- !query schema
+struct<typeof(o):string>
+-- !query output
+object<a:string>
+
+
+-- !query
+SET spark.sql.ansi.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.ansi.enabled	true
+
+
+-- !query
 SELECT o, typeof(o) FROM (
   SELECT object('a', 1) AS o
   INTERSECT

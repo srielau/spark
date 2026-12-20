@@ -2008,10 +2008,17 @@ object FoldablePropagation extends Rule[LogicalPlan] with AliasHelper {
     if (foldableMap.isEmpty) {
       plan
     } else {
-      plan transformExpressions {
-        case a: AttributeReference if foldableMap.contains(a) => foldableMap(a).withName(a.name)
-      }
+      plan.mapExpressions(replaceFoldable(_, foldableMap))
     }
+  }
+
+  private def replaceFoldable(
+      expression: Expression,
+      foldableMap: AttributeMap[Alias]): Expression = expression match {
+    case cast: Cast if cast.hasValidObjectSetOperationProvenance => cast
+    case attribute: AttributeReference if foldableMap.contains(attribute) =>
+      foldableMap(attribute).withName(attribute.name)
+    case other => other.mapChildren(replaceFoldable(_, foldableMap))
   }
 
   private def collectFoldables(expressions: Seq[NamedExpression], withoutAliases: Boolean) = {

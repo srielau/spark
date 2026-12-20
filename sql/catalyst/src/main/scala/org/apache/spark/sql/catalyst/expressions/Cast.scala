@@ -314,9 +314,6 @@ object Cast extends QueryErrorsBase {
   /** A tag to identify an internal cast that implements assignment to a declared OBJECT type. */
   val OBJECT_ASSIGNMENT = TreeNodeTag[Unit]("object_assignment")
 
-  /** A tag to identify an internal cast that implements OBJECT set-operation coercion. */
-  val OBJECT_SET_OPERATION = TreeNodeTag[Unit]("object_set_operation")
-
   /**
    * A tag to identify an internal OBJECT comparison coercion (SPARK-62160, SPARK-62161): a cast
    * the analyzer adds between OBJECTs with matching attribute names, in order, for the
@@ -1261,6 +1258,7 @@ case class Cast(
     this(child, dataType, timeZoneId, evalMode = EvalMode.fromSQLConf(SQLConf.get))
 
   private var analyzedObjectSourceOrdinals: Option[Cast.ObjectSourceOrdinals] = None
+  private var objectSetOperationTypes: Option[(DataType, DataType)] = None
   private var addFields: Boolean = false
   private var renameFields: Boolean = false
 
@@ -1274,6 +1272,16 @@ case class Cast(
     cast.renameFields = renameFields
     cast
   }
+
+  private[catalyst] def setObjectSetOperation(): this.type = {
+    require(child.dataType.existsRecursively(_.isInstanceOf[SqlObjectType]))
+    require(dataType.existsRecursively(_.isInstanceOf[SqlObjectType]))
+    objectSetOperationTypes = Some(child.dataType -> dataType)
+    this
+  }
+
+  private[sql] def hasValidObjectSetOperationProvenance: Boolean =
+    objectSetOperationTypes.contains(child.dataType -> dataType)
 
   private[sql] def setAddFields(): this.type = {
     addFields = true
@@ -1412,8 +1420,9 @@ case class Cast(
     }
     val canCast = if (!validFieldsModifier) {
       false
-    } else if (containsTag(Cast.OBJECT_ASSIGNMENT) ||
-        containsTag(Cast.OBJECT_SET_OPERATION)) {
+    } else if (hasValidObjectSetOperationProvenance) {
+      true
+    } else if (containsTag(Cast.OBJECT_ASSIGNMENT)) {
       val assignmentCastFn = if (containsTag(Cast.BY_TABLE_INSERTION)) {
         (from: DataType, to: DataType) =>
           Cast.canCastForTableInsertion(from, to, canCastFn)

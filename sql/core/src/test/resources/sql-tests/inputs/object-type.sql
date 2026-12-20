@@ -353,6 +353,21 @@ SELECT DISTINCT typeof(o) FROM (
   UNION ALL
   SELECT object('a', 3) AS o);
 
+SET spark.sql.ansi.enabled=false;
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION ALL
+  SELECT object('a', 1) AS o
+  UNION ALL
+  SELECT object('a', 'x') AS o);
+SELECT DISTINCT typeof(o) FROM (
+  SELECT object('a', 'x') AS o
+  UNION ALL
+  SELECT object('a', TIMESTAMP '2020-01-01 00:00:00') AS o
+  UNION ALL
+  SELECT object('a', 1) AS o);
+SET spark.sql.ansi.enabled=true;
+
 SELECT o, typeof(o) FROM (
   SELECT object('a', 1) AS o
   INTERSECT

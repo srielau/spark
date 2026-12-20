@@ -73,9 +73,15 @@ class SetOperationLikeResolver(resolver: Resolver, expressionResolver: Expressio
    *    [[CteScope]] scaladoc for more info.
    */
   override def resolve(unresolvedOperator: LogicalPlan): LogicalPlan = {
+    val operator = unresolvedOperator match {
+      case union: Union if !cteRegistry.currentScope.isInsideRecursiveCteScope =>
+        getTypeCoercion.WidenSetOperationTypes.flattenCompatibleUnions(union)
+      case _ => unresolvedOperator
+    }
+
     cteRegistry.trySetExpectedUnionDepth()
 
-    val (resolvedChildren, childScopes) = resolveChildren(unresolvedOperator)
+    val (resolvedChildren, childScopes) = resolveChildren(operator)
 
     expressionIdAssigner.createMappingFromChildMappings(
       newOutputIds = childScopes.head.getOutputIds
@@ -84,14 +90,14 @@ class SetOperationLikeResolver(resolver: Resolver, expressionResolver: Expressio
     val childOutputs = childScopes.map(_.output)
 
     val (withUnionLoopEmplaced, isRecursiveCTE) =
-      tryPlaceUnionLoop(resolvedChildren, childOutputs, unresolvedOperator)
+      tryPlaceUnionLoop(resolvedChildren, childOutputs, operator)
 
     val (coercedChildren, coercedChildOutputs) =
-      if (needToCoerceChildOutputs(childOutputs, unresolvedOperator)) {
+      if (needToCoerceChildOutputs(childOutputs, operator)) {
         coerceChildOutputs(
           resolvedChildren,
           childOutputs,
-          validateAndDeduceTypes(unresolvedOperator, childOutputs, isRecursiveCTE)
+          validateAndDeduceTypes(operator, childOutputs, isRecursiveCTE)
         )
       } else {
         (resolvedChildren, childOutputs)
@@ -105,7 +111,7 @@ class SetOperationLikeResolver(resolver: Resolver, expressionResolver: Expressio
       )
 
     val (deduplicatedChildren, deduplicatedChildOutputs) = deduplicateOutputExpressionIds(
-      unresolvedOperator = unresolvedOperator,
+      unresolvedOperator = operator,
       children = newChildren,
       childOutputs = newChildOutputs
     )
@@ -116,7 +122,7 @@ class SetOperationLikeResolver(resolver: Resolver, expressionResolver: Expressio
     scopes.overwriteCurrent(
       output = Some(output),
       hiddenOutput = Some(output),
-      planIdTargetRegistry = Some(mergePlanIdTargetRegistry(unresolvedOperator, childScopes))
+      planIdTargetRegistry = Some(mergePlanIdTargetRegistry(operator, childScopes))
     )
 
     OperatorWithUncomparableTypeValidator.validate(withUnionLoopEmplaced, output)
@@ -424,49 +430,63 @@ class SetOperationLikeResolver(resolver: Resolver, expressionResolver: Expressio
 
     val expectedNumColumns = childDataTypes.head.length
 
-    childDataTypes.tail.zipWithIndex.foldLeft(childDataTypes.head) {
-      case (widenedTypes, (childColumnTypes, childIndex)) =>
-        if (childColumnTypes.length != expectedNumColumns) {
-          throwNumColumnsMismatch(
-            expectedNumColumns = expectedNumColumns,
-            childColumnTypes = childColumnTypes,
-            columnIndex = childIndex,
-            unresolvedOperator = unresolvedOperator
-          )
-        }
+    childDataTypes.tail.zipWithIndex.foreach { case (childColumnTypes, childIndex) =>
+      if (childColumnTypes.length != expectedNumColumns) {
+        throwNumColumnsMismatch(
+          expectedNumColumns = expectedNumColumns,
+          childColumnTypes = childColumnTypes,
+          columnIndex = childIndex,
+          unresolvedOperator = unresolvedOperator
+        )
+      }
+    }
 
-        widenedTypes.zip(childColumnTypes).zipWithIndex.map {
-          case ((widenedColumnType, columnTypeForCurrentRow), columnIndex) =>
-            val widerType = (if (isRecursiveCTE) {
-              getTypeCoercion.findWiderTypeForTwo(widenedColumnType, columnTypeForCurrentRow)
-            } else {
-              getTypeCoercion.WidenSetOperationTypes.findWiderTypeForSetOperation(
-                widenedColumnType, columnTypeForCurrentRow)
-            })
-              .getOrElse {
-                if (areDataTypesCompatibleInTheContextOfOperator(
-                    unresolvedOperator, widenedColumnType, columnTypeForCurrentRow)) {
-                  widenedColumnType
-                } else {
-                  throwIncompatibleColumnTypeError(
-                    unresolvedOperator = unresolvedOperator,
-                    columnIndex = columnIndex,
-                    childIndex = childIndex,
-                    widenedColumnType = widenedColumnType,
-                    columnTypeForCurrentRow = columnTypeForCurrentRow
-                  )
+    if (isRecursiveCTE) {
+      childDataTypes.tail.zipWithIndex.foldLeft(childDataTypes.head) {
+        case (widenedTypes, (childColumnTypes, childIndex)) =>
+          widenedTypes.zip(childColumnTypes).zipWithIndex.map {
+            case ((widenedColumnType, columnTypeForCurrentRow), columnIndex) =>
+              val widerType = getTypeCoercion
+                .findWiderTypeForTwo(widenedColumnType, columnTypeForCurrentRow)
+                .getOrElse {
+                  if (areDataTypesCompatibleInTheContextOfOperator(
+                      unresolvedOperator, widenedColumnType, columnTypeForCurrentRow)) {
+                    widenedColumnType
+                  } else {
+                    throwIncompatibleColumnTypeError(
+                      unresolvedOperator = unresolvedOperator,
+                      columnIndex = columnIndex,
+                      childIndex = childIndex,
+                      widenedColumnType = widenedColumnType,
+                      columnTypeForCurrentRow = columnTypeForCurrentRow
+                    )
+                  }
                 }
-              }
-            if (isRecursiveCTE) {
               validateRecursiveCteTypeCompatibility(
                 widerType,
                 widenedColumnType,
                 columnTypeForCurrentRow
               )
-            } else {
-              widerType
-            }
-        }
+          }
+      }
+    } else {
+      childDataTypes.transpose.zipWithIndex.map { case (columnTypes, columnIndex) =>
+        getTypeCoercion.WidenSetOperationTypes
+          .findWiderCommonTypeForSetOperation(columnTypes)
+          .getOrElse {
+            val previousTypes = columnTypes.dropRight(1)
+            val widenedColumnType = getTypeCoercion.WidenSetOperationTypes
+              .findWiderCommonTypeForSetOperation(previousTypes)
+              .getOrElse(previousTypes.head)
+            throwIncompatibleColumnTypeError(
+              unresolvedOperator = unresolvedOperator,
+              columnIndex = columnIndex,
+              childIndex = columnTypes.length - 2,
+              widenedColumnType = widenedColumnType,
+              columnTypeForCurrentRow = columnTypes.last
+            )
+          }
+      }
     }
   }
 
@@ -514,7 +534,7 @@ class SetOperationLikeResolver(resolver: Resolver, expressionResolver: Expressio
                 outputChanged = true
                 val cast = Cast(attribute, widenedType, Some(sessionLocalTimeZone))
                 if (attribute.dataType.existsRecursively(_.isInstanceOf[SqlObjectType])) {
-                  cast.setTagValue(Cast.OBJECT_SET_OPERATION, ())
+                  cast.setObjectSetOperation()
                 }
                 autoGeneratedAliasProvider.newAlias(
                   child = cast,

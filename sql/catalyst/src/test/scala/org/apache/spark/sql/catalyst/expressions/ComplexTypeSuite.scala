@@ -2119,6 +2119,28 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     }
   }
 
+  test("SPARK-62176: OBJECT set-operation cast provenance is exact") {
+    def objectType(dataType: DataType): SqlObjectType = {
+      SqlObjectType(Array(StructField("a", dataType)))
+    }
+
+    val objectInt = objectType(IntegerType)
+    val objectLong = objectType(LongType)
+    val objectString = objectType(StringType)
+    val valid = Cast(Literal.create(Row(1), objectInt), objectString).setObjectSetOperation()
+    assert(valid.checkInputDataTypes().isSuccess)
+
+    val forged = Cast(Literal.create(Row("1"), objectString), objectInt)
+    forged.setTagValue(TreeNodeTag[Unit]("object_set_operation"), ())
+    assert(forged.checkInputDataTypes().isFailure)
+
+    assert(valid.copy().checkInputDataTypes().isFailure)
+    assert(valid.copyObjectCast().checkInputDataTypes().isFailure)
+    assert(valid.copyObjectCast(dataType = objectLong).checkInputDataTypes().isFailure)
+    assert(valid.copyObjectCast(
+      child = Literal.create(Row(1L), objectLong)).checkInputDataTypes().isFailure)
+  }
+
   test("SPARK-57736: CreateNamedStruct.dataType is null-safe when a field name is null") {
     // Accessing `dataType` must not throw an NPE even though a null field name is invalid input.
     val struct = CreateNamedStruct(Seq(Literal.create(null, StringType), Literal(1)))
