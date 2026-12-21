@@ -1070,6 +1070,45 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     }
   }
 
+  test("SPARK-62179: OBJECT_DELETE preserves remaining OBJECT fields and NULL input") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+        SQLConf.CASE_SENSITIVE.key -> "false") {
+      val metadata = new MetadataBuilder().putString("source", "b").build()
+      val nestedType = SqlObjectType(Array(
+        StructField("x", IntegerType, nullable = false)))
+      val objectType = SqlObjectType(Array(
+        StructField("a", IntegerType, nullable = false),
+        StructField("B", StringType, nullable = true, metadata),
+        StructField("drop", LongType, nullable = false),
+        StructField("nested", nestedType, nullable = false)))
+      val input = BoundReference(0, objectType, nullable = true)
+      val delete = ObjectDeleteExpressionBuilder.build(
+        "object_delete", Seq(input, Literal("drop"), Literal("A")))
+      val resultFields = delete.dataType.asInstanceOf[SqlObjectType].fields
+
+      assert(resultFields.sameElements(Array(objectType.fields(1), objectType.fields(3))))
+      assert(resultFields(0) eq objectType.fields(1))
+      assert(resultFields(1) eq objectType.fields(3))
+      assert(resultFields(0).metadata == metadata)
+      assert(delete.nullable)
+      assert(GenerateUnsafeProjection.canSupport(delete.dataType))
+      checkEvaluation(
+        delete,
+        create_row(null, create_row(3)),
+        create_row(create_row(7, null, 9L, create_row(3))))
+      checkEvaluation(delete, null, create_row(null))
+
+      val deleteAll = ObjectDeleteExpressionBuilder.build(
+        "object_delete",
+        Seq(input, Literal("a"), Literal("b"), Literal("drop"), Literal("nested")))
+      assert(deleteAll.dataType == SqlObjectType(Array.empty))
+      checkEvaluation(
+        deleteAll,
+        create_row(),
+        create_row(create_row(7, null, 9L, create_row(3))))
+    }
+  }
+
   test("SPARK-62160: OBJECT equality compares matching attributes positionally") {
     def objectType(fields: StructField*): SqlObjectType = SqlObjectType(fields.toArray)
     val objectInt = objectType(StructField("a", IntegerType, nullable = false))

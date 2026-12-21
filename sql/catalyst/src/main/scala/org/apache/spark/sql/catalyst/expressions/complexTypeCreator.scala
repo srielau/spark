@@ -17,7 +17,7 @@
 
 package org.apache.spark.sql.catalyst.expressions
 
-import scala.collection.mutable.ArrayBuffer
+import scala.collection.mutable.{ArrayBuffer, BitSet}
 import scala.util.control.NonFatal
 
 import org.apache.spark.SparkException
@@ -662,6 +662,83 @@ case class CreateObjectValue(child: Expression, objectType: SqlObjectType)
 
   override protected def withNewChildInternal(
       newChild: Expression): CreateObjectValue = copy(child = newChild)
+}
+
+@ExpressionDescription(
+  usage = "_FUNC_(object, key1 [, key2, ...]) - Removes attributes from an object.",
+  arguments = """
+    Arguments:
+      * object - An OBJECT expression.
+      * keyN - A non-null, nonempty foldable STRING expression naming an attribute to remove.
+  """,
+  examples = """
+    Examples:
+      > SELECT _FUNC_(object('a', 1, 'b', 2), 'a');
+       {"b":2}
+  """,
+  since = "4.5.0",
+  group = "struct_funcs")
+object ObjectDeleteExpressionBuilder extends ExpressionBuilder {
+  override def build(funcName: String, expressions: Seq[Expression]): Expression = {
+    DataTypeErrors.checkObjectTypeEnabled()
+    if (expressions.length < 2) {
+      throw QueryCompilationErrors.wrongNumArgsError(
+        funcName, Seq("2 or more"), expressions.length)
+    }
+
+    val input = expressions.head
+    val objectType = input.dataType match {
+      case objectType: SqlObjectType => objectType
+      case _ =>
+        throw QueryCompilationErrors.unexpectedInputDataTypeError(
+          funcName, 1, SqlObjectType(Array.empty), input)
+    }
+    val resolver = SQLConf.get.resolver
+    val deletedOrdinals = BitSet.empty
+    expressions.tail.zipWithIndex.foreach { case (keyExpr, keyIndex) =>
+      val key = keyExpr.dataType match {
+        case NullType =>
+          throw QueryCompilationErrors.unexpectedNullError("key", keyExpr)
+        case _: StringType if !keyExpr.foldable =>
+          throw QueryCompilationErrors.nonFoldableArgumentError(
+            funcName, "key", keyExpr.dataType)
+        case _: StringType =>
+          val value = try keyExpr.eval(EmptyRow) catch {
+            case NonFatal(e) =>
+              throw QueryCompilationErrors.cannotEvaluateParameterError(
+                funcName, "key", keyExpr, e)
+          }
+          if (value == null) {
+            throw QueryCompilationErrors.unexpectedNullError("key", keyExpr)
+          }
+          value.toString
+        case _ =>
+          throw QueryCompilationErrors.unexpectedInputDataTypeError(
+            funcName, keyIndex + 2, StringType, keyExpr)
+      }
+      if (key.isEmpty) {
+        throw QueryCompilationErrors.noSuchStructFieldInGivenFieldsError(key, objectType.fields)
+      }
+      val field = ExtractValue(input, Literal(key), resolver).asInstanceOf[GetStructField]
+      if (!deletedOrdinals.add(field.ordinal)) {
+        throw QueryCompilationErrors.duplicateKeyError(key)
+      }
+    }
+    val retained = objectType.fields.zipWithIndex.collect {
+      case (field, ordinal) if !deletedOrdinals.contains(ordinal) => (ordinal, field)
+    }.toIndexedSeq
+    val resultType = SqlObjectType(retained.map(_._2).toArray)
+
+    With(input) { case Seq(inputRef) =>
+      val projected = CreateNamedStruct(retained.flatMap { case (ordinal, field) =>
+        Seq(Literal(field.name), GetStructField(inputRef, ordinal, Some(field.name)))
+      })
+      If(
+        IsNull(inputRef),
+        Literal.create(null, resultType),
+        CreateObjectValue(projected, resultType))
+    }
+  }
 }
 
 @ExpressionDescription(

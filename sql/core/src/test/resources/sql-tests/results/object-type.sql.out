@@ -1214,6 +1214,351 @@ spark.sql.caseSensitive	false
 
 
 -- !query
+SELECT object_delete(object('a', 1, 'b', 'x', 'c', 3, 'd', 4), 'c', 'a')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(b, commonexpressionref().b, d, commonexpressionref().d), SqlObjectType(StructField(b,StringType,false),StructField(d,IntegerType,false))))), commonexpressiondef(object(a, 1, b, x, c, 3, d, 4))):object<b:string,d:int>>
+-- !query output
+{"b":"x","d":4}
+
+
+-- !query
+SELECT typeof(object_delete(object('a', 1, 'b', 'x', 'c', 3, 'd', 4), 'c', 'a'))
+-- !query schema
+struct<typeof(with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(b, commonexpressionref().b, d, commonexpressionref().d), SqlObjectType(StructField(b,StringType,false),StructField(d,IntegerType,false))))), commonexpressiondef(object(a, 1, b, x, c, 3, d, 4)))):string>
+-- !query output
+object<b:string,d:int>
+
+
+-- !query
+SELECT typeof(object_delete(object('Camel', 1, 'b', 2), 'camel'))
+-- !query schema
+struct<typeof(with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(b, commonexpressionref().b), SqlObjectType(StructField(b,IntegerType,false))))), commonexpressiondef(object(Camel, 1, b, 2)))):string>
+-- !query output
+object<b:int>
+
+
+-- !query
+SELECT object_delete(
+  object('a', CAST(NULL AS INT), 'nested', object('x', 2), 'tail', 3), 'tail')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(a, commonexpressionref().a, nested, commonexpressionref().nested), SqlObjectType(StructField(a,IntegerType,true),StructField(nested,SqlObjectType(StructField(x,IntegerType,false)),false))))), commonexpressiondef(object(a, CAST(NULL AS INT), nested, object(x, 2), tail, 3))):object<a:int,nested:object<x:int>>>
+-- !query output
+{"a":null,"nested":{"x":2}}
+
+
+-- !query
+SELECT object_delete(CAST(NULL AS OBJECT<a INT, b STRING>), 'b')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(a, commonexpressionref().a), SqlObjectType(StructField(a,IntegerType,true))))), commonexpressiondef(CAST(NULL AS OBJECT<a: INT, b: STRING>))):object<a:int>>
+-- !query output
+NULL
+
+
+-- !query
+SELECT object_delete(IF(true, object('a', 1, 'b', 2), object('a', 3L, 'b', 4)), 'b')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(a, commonexpressionref().a), SqlObjectType(StructField(a,LongType,false))))), commonexpressiondef((IF(true, object(a, 1, b, 2), object(a, 3, b, 4))))):object<a:bigint>>
+-- !query output
+{"a":1}
+
+
+-- !query
+SELECT object_delete(object('a', 1, 'b', 2), 'b').a
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(a, commonexpressionref().a), SqlObjectType(StructField(a,IntegerType,false))))), commonexpressiondef(object(a, 1, b, 2))).a:int>
+-- !query output
+1
+
+
+-- !query
+SELECT object_delete(object('a', 1, 'b', 2), 'a', 'b')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(), SqlObjectType()))), commonexpressiondef(object(a, 1, b, 2))):object<>>
+-- !query output
+{}
+
+
+-- !query
+SELECT typeof(object_delete(object('a', 1, 'b', 2), 'a', 'b'))
+-- !query schema
+struct<typeof(with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(), SqlObjectType()))), commonexpressiondef(object(a, 1, b, 2)))):string>
+-- !query output
+object<>
+
+
+-- !query
+SELECT object_delete(object('a', 1))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "WRONG_NUM_ARGS.WITHOUT_SUGGESTION",
+  "sqlState" : "42605",
+  "messageParameters" : {
+    "actualNum" : "1",
+    "docroot" : "https://spark.apache.org/docs/latest",
+    "expectedNum" : "2 or more",
+    "functionName" : "`object_delete`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 36,
+    "fragment" : "object_delete(object('a', 1))"
+  } ]
+}
+
+
+-- !query
+SELECT object_delete(object('a', 1), 'missing')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`missing`",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 47,
+    "fragment" : "object_delete(object('a', 1), 'missing')"
+  } ]
+}
+
+
+-- !query
+SELECT object_delete(object('a', 1), 'a', 'A')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "DUPLICATE_KEY",
+  "sqlState" : "23505",
+  "messageParameters" : {
+    "keyColumn" : "`A`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 46,
+    "fragment" : "object_delete(object('a', 1), 'a', 'A')"
+  } ]
+}
+
+
+-- !query
+SELECT object_delete(object('a', 1), k) FROM VALUES ('a') AS t(k)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "NON_FOLDABLE_ARGUMENT",
+  "sqlState" : "42K08",
+  "messageParameters" : {
+    "funcName" : "`object_delete`",
+    "paramName" : "`key`",
+    "paramType" : "\"STRING\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 39,
+    "fragment" : "object_delete(object('a', 1), k)"
+  } ]
+}
+
+
+-- !query
+SELECT object_delete(object('a', 1), NULL)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.UNEXPECTED_NULL",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "exprName" : "`key`",
+    "sqlExpr" : "\"NULL\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 42,
+    "fragment" : "object_delete(object('a', 1), NULL)"
+  } ]
+}
+
+
+-- !query
+SELECT object_delete(object('a', 1), '')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "``",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 40,
+    "fragment" : "object_delete(object('a', 1), '')"
+  } ]
+}
+
+
+-- !query
+SELECT object_delete(object('a', 1), 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "UNEXPECTED_INPUT_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "functionName" : "`object_delete`",
+    "inputSql" : "\"1\"",
+    "inputType" : "\"INT\"",
+    "paramIndex" : "second",
+    "requiredType" : "\"STRING\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 39,
+    "fragment" : "object_delete(object('a', 1), 1)"
+  } ]
+}
+
+
+-- !query
+SELECT object_delete(named_struct('a', 1), 'a')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "UNEXPECTED_INPUT_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "functionName" : "`object_delete`",
+    "inputSql" : "\"named_struct(a, 1)\"",
+    "inputType" : "\"STRUCT<a: INT NOT NULL>\"",
+    "paramIndex" : "first",
+    "requiredType" : "\"OBJECT<>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 47,
+    "fragment" : "object_delete(named_struct('a', 1), 'a')"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	true
+
+
+-- !query
+SELECT object_delete(object('A', 1, 'a', 2), 'a', 'A')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(), SqlObjectType()))), commonexpressiondef(object(A, 1, a, 2))):object<>>
+-- !query output
+{}
+
+
+-- !query
+SELECT object_delete(object('a', 1), 'A')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`A`",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 41,
+    "fragment" : "object_delete(object('a', 1), 'A')"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	false
+
+
+-- !query
+SELECT object_delete(named_struct('a', 1), 'a')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
 SELECT object('a', 1, 'b', 'x').a
 -- !query schema
 struct<object(a, 1, b, x).a:int>

@@ -149,6 +149,43 @@ SELECT object_pick(object('a', 1), 'A');
 SET spark.sql.objectType.enabled=false;
 SELECT object_pick(named_struct('a', 1), 'a');
 
+-- OBJECT_DELETE removes source attributes while preserving remaining source order and identity.
+SET spark.sql.objectType.enabled=true;
+SET spark.sql.caseSensitive=false;
+SELECT object_delete(object('a', 1, 'b', 'x', 'c', 3, 'd', 4), 'c', 'a');
+SELECT typeof(object_delete(object('a', 1, 'b', 'x', 'c', 3, 'd', 4), 'c', 'a'));
+SELECT typeof(object_delete(object('Camel', 1, 'b', 2), 'camel'));
+SELECT object_delete(
+  object('a', CAST(NULL AS INT), 'nested', object('x', 2), 'tail', 3), 'tail');
+SELECT object_delete(CAST(NULL AS OBJECT<a INT, b STRING>), 'b');
+SELECT object_delete(IF(true, object('a', 1, 'b', 2), object('a', 3L, 'b', 4)), 'b');
+SELECT object_delete(object('a', 1, 'b', 2), 'b').a;
+SELECT object_delete(object('a', 1, 'b', 2), 'a', 'b');
+SELECT typeof(object_delete(object('a', 1, 'b', 2), 'a', 'b'));
+
+-- ASSERT ERROR: at least one key is required.
+SELECT object_delete(object('a', 1));
+
+-- ASSERT ERROR: keys must resolve once, be unique, and be nonempty foldable strings.
+SELECT object_delete(object('a', 1), 'missing');
+SELECT object_delete(object('a', 1), 'a', 'A');
+SELECT object_delete(object('a', 1), k) FROM VALUES ('a') AS t(k);
+SELECT object_delete(object('a', 1), NULL);
+SELECT object_delete(object('a', 1), '');
+SELECT object_delete(object('a', 1), 1);
+
+-- ASSERT ERROR: the first argument must be OBJECT.
+SELECT object_delete(named_struct('a', 1), 'a');
+
+SET spark.sql.caseSensitive=true;
+SELECT object_delete(object('A', 1, 'a', 2), 'a', 'A');
+-- ASSERT ERROR: differently cased keys do not resolve in case-sensitive mode.
+SELECT object_delete(object('a', 1), 'A');
+
+-- ASSERT ERROR: OBJECT_DELETE is feature gated even when its input is not OBJECT.
+SET spark.sql.objectType.enabled=false;
+SELECT object_delete(named_struct('a', 1), 'a');
+
 -- Field access reads OBJECT attributes as STRUCT fields.
 SET spark.sql.objectType.enabled=true;
 SET spark.sql.caseSensitive=false;
