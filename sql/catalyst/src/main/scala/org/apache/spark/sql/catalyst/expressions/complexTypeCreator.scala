@@ -780,6 +780,131 @@ object ObjectPickExpressionBuilder extends ExpressionBuilder {
   }
 }
 
+@ExpressionDescription(
+  usage = "_FUNC_(object, key, value [, updateFlag]) - Appends or updates an object attribute.",
+  arguments = """
+    Arguments:
+      * object - An OBJECT expression.
+      * key - A non-null, nonempty foldable STRING expression naming the attribute.
+      * value - An expression providing the attribute value.
+      * updateFlag - An optional non-null foldable BOOLEAN expression. When true, an existing
+          attribute is updated in place. When false or omitted, an existing attribute is an error.
+  """,
+  examples = """
+    Examples:
+      > SELECT _FUNC_(object('a', 1), 'b', 2);
+       {"a":1,"b":2}
+      > SELECT _FUNC_(object('a', 1), 'a', 2, true);
+       {"a":2}
+  """,
+  since = "4.5.0",
+  group = "struct_funcs")
+object ObjectAppendExpressionBuilder extends ExpressionBuilder {
+  override def build(funcName: String, expressions: Seq[Expression]): Expression = {
+    DataTypeErrors.checkObjectTypeEnabled()
+    if (expressions.length != 3 && expressions.length != 4) {
+      throw QueryCompilationErrors.wrongNumArgsError(
+        funcName, Seq(3, 4), expressions.length)
+    }
+
+    val input = expressions.head
+    val objectType = input.dataType match {
+      case objectType: SqlObjectType => objectType
+      case _ =>
+        throw QueryCompilationErrors.unexpectedInputDataTypeError(
+          funcName, 1, SqlObjectType(Array.empty), input)
+    }
+    val keyExpr = expressions(1)
+    val key = keyExpr.dataType match {
+      case NullType =>
+        throw QueryCompilationErrors.unexpectedNullError("key", keyExpr)
+      case _: StringType if !keyExpr.foldable =>
+        throw QueryCompilationErrors.nonFoldableArgumentError(
+          funcName, "key", keyExpr.dataType)
+      case _: StringType =>
+        val value = try keyExpr.eval(EmptyRow) catch {
+          case NonFatal(e) =>
+            throw QueryCompilationErrors.cannotEvaluateParameterError(
+              funcName, "key", keyExpr, e)
+        }
+        if (value == null) {
+          throw QueryCompilationErrors.unexpectedNullError("key", keyExpr)
+        }
+        value.toString
+      case _ =>
+        throw QueryCompilationErrors.unexpectedInputDataTypeError(
+          funcName, 2, StringType, keyExpr)
+    }
+    val updateExisting = expressions.lift(3).exists { updateExpr =>
+      updateExpr.dataType match {
+        case NullType =>
+          throw QueryCompilationErrors.unexpectedNullError("updateFlag", updateExpr)
+        case BooleanType if !updateExpr.foldable =>
+          throw QueryCompilationErrors.nonFoldableArgumentError(
+            funcName, "updateFlag", updateExpr.dataType)
+        case BooleanType =>
+          val value = try updateExpr.eval(EmptyRow) catch {
+            case NonFatal(e) =>
+              throw QueryCompilationErrors.cannotEvaluateParameterError(
+                funcName, "updateFlag", updateExpr, e)
+          }
+          if (value == null) {
+            throw QueryCompilationErrors.unexpectedNullError("updateFlag", updateExpr)
+          }
+          value.asInstanceOf[Boolean]
+        case _ =>
+          throw QueryCompilationErrors.unexpectedInputDataTypeError(
+            funcName, 4, BooleanType, updateExpr)
+      }
+    }
+    if (key.isEmpty) {
+      throw QueryCompilationErrors.noSuchStructFieldInGivenFieldsError(key, objectType.fields)
+    }
+
+    val replacement = expressions(2)
+    val resolver = SQLConf.get.resolver
+    val existingOrdinal = objectType.fields.indexWhere(field => resolver(field.name, key))
+    val (resultFields, replacementOrdinal, replacementValue) = if (existingOrdinal < 0) {
+      val newField = StructField(key, replacement.dataType, replacement.nullable)
+      (objectType.fields.toIndexedSeq :+ newField, objectType.fields.length, replacement)
+    } else {
+      if (!updateExisting) {
+        throw QueryCompilationErrors.duplicateKeyError(key)
+      }
+      val existingField = objectType.fields(existingOrdinal)
+      val castedReplacement = if (replacement.dataType == existingField.dataType) {
+        replacement
+      } else {
+        Cast(replacement, existingField.dataType, Some(SQLConf.get.sessionLocalTimeZone))
+      }
+      val updatedField = if (existingField.nullable || !castedReplacement.nullable) {
+        existingField
+      } else {
+        existingField.copy(nullable = true)
+      }
+      (objectType.fields.updated(existingOrdinal, updatedField).toIndexedSeq,
+        existingOrdinal, castedReplacement)
+    }
+    val resultType = SqlObjectType(resultFields.toArray)
+
+    With(input) { case Seq(inputRef) =>
+      val result = CreateNamedStruct(resultFields.indices.flatMap { ordinal =>
+        val field = resultFields(ordinal)
+        val value = if (ordinal == replacementOrdinal) {
+          replacementValue
+        } else {
+          GetStructField(inputRef, ordinal, Some(field.name))
+        }
+        Seq(Literal(field.name), value)
+      })
+      If(
+        IsNull(inputRef),
+        Literal.create(null, resultType),
+        CreateObjectValue(result, resultType))
+    }
+  }
+}
+
 /**
  * Creates a map after splitting the input text into key/value pairs using delimiters
  */

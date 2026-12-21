@@ -788,6 +788,7 @@ object FunctionRegistry {
     // struct functions
     expression[CreateNamedStruct]("named_struct"),
     expression[CreateSqlObject]("object"),
+    expressionBuilder("object_append", ObjectAppendExpressionBuilder),
     expressionBuilder("object_delete", ObjectDeleteExpressionBuilder),
     expressionBuilder("object_pick", ObjectPickExpressionBuilder),
     CreateStruct.registryEntry
