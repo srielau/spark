@@ -2886,8 +2886,8 @@ struct<o:object<a:bigint>,typeof(o):string>
 
 -- !query
 SELECT o, typeof(o) FROM (
-  SELECT CASE 1 WHEN 1 THEN object('a', 1)
-    ELSE object('a', CAST(2 AS BIGINT)) END AS o)
+  SELECT CASE 1 WHEN 1 THEN object('a', CAST(1 AS BIGINT))
+    WHEN 2 THEN NULL ELSE object('a', 2) END AS o)
 -- !query schema
 struct<o:object<a:bigint>,typeof(o):string>
 -- !query output
@@ -2958,6 +2958,25 @@ SELECT typeof(coalesce(
   object('a', TIMESTAMP '2020-01-01 00:00:00')))
 -- !query schema
 struct<typeof(coalesce(object(a, x), object(a, 1), object(a, TIMESTAMP '2020-01-01 00:00:00'))):string>
+-- !query output
+object<a:string>
+
+
+-- !query
+SELECT typeof(CASE WHEN true THEN object('a', TIMESTAMP '2020-01-01 00:00:00')
+  WHEN false THEN object('a', 1) ELSE object('a', 'x') END)
+-- !query schema
+struct<typeof(CASE WHEN true THEN object(a, TIMESTAMP '2020-01-01 00:00:00') WHEN false THEN object(a, 1) ELSE object(a, x) END):string>
+-- !query output
+object<a:string>
+
+
+-- !query
+SELECT typeof(CASE 1 WHEN 1 THEN object('a', 'x')
+  WHEN 2 THEN object('a', 1)
+  ELSE object('a', TIMESTAMP '2020-01-01 00:00:00') END)
+-- !query schema
+struct<typeof(CASE WHEN (1 = 1) THEN object(a, x) WHEN (1 = 2) THEN object(a, 1) ELSE object(a, TIMESTAMP '2020-01-01 00:00:00') END):string>
 -- !query output
 object<a:string>
 

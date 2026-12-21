@@ -2688,12 +2688,12 @@ Project [o#x, typeof(o#x) AS typeof(o)#x]
 
 -- !query
 SELECT o, typeof(o) FROM (
-  SELECT CASE 1 WHEN 1 THEN object('a', 1)
-    ELSE object('a', CAST(2 AS BIGINT)) END AS o)
+  SELECT CASE 1 WHEN 1 THEN object('a', CAST(1 AS BIGINT))
+    WHEN 2 THEN NULL ELSE object('a', 2) END AS o)
 -- !query analysis
 Project [o#x, typeof(o#x) AS typeof(o)#x]
 +- SubqueryAlias __auto_generated_subquery_name
-   +- Project [CASE WHEN (1 = 1) THEN cast(object(a, 1) as object<a:bigint>) ELSE object(a, cast(2 as bigint)) END AS o#x]
+   +- Project [CASE WHEN (1 = 1) THEN object(a, cast(1 as bigint)) WHEN (1 = 2) THEN cast(null as object<a:bigint>) ELSE cast(object(a, 2) as object<a:bigint>) END AS o#x]
       +- OneRowRelation
 
 
@@ -2751,6 +2751,21 @@ SELECT typeof(coalesce(
   object('a', 'x'),
   object('a', 1),
   object('a', TIMESTAMP '2020-01-01 00:00:00')))
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SELECT typeof(CASE WHEN true THEN object('a', TIMESTAMP '2020-01-01 00:00:00')
+  WHEN false THEN object('a', 1) ELSE object('a', 'x') END)
+-- !query analysis
+[Analyzer test output redacted due to nondeterminism]
+
+
+-- !query
+SELECT typeof(CASE 1 WHEN 1 THEN object('a', 'x')
+  WHEN 2 THEN object('a', 1)
+  ELSE object('a', TIMESTAMP '2020-01-01 00:00:00') END)
 -- !query analysis
 [Analyzer test output redacted due to nondeterminism]
 

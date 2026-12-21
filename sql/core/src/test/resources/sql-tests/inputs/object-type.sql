@@ -456,8 +456,8 @@ SELECT o, typeof(o) FROM (
   SELECT CASE WHEN true THEN object('a', 1)
     WHEN false THEN NULL ELSE object('a', CAST(2 AS BIGINT)) END AS o);
 SELECT o, typeof(o) FROM (
-  SELECT CASE 1 WHEN 1 THEN object('a', 1)
-    ELSE object('a', CAST(2 AS BIGINT)) END AS o);
+  SELECT CASE 1 WHEN 1 THEN object('a', CAST(1 AS BIGINT))
+    WHEN 2 THEN NULL ELSE object('a', 2) END AS o);
 SELECT typeof(coalesce(
   object('outer', object('a', 1)),
   object('outer', object('a', CAST(2 AS BIGINT)))));
@@ -478,6 +478,11 @@ SELECT typeof(coalesce(
   object('a', 'x'),
   object('a', 1),
   object('a', TIMESTAMP '2020-01-01 00:00:00')));
+SELECT typeof(CASE WHEN true THEN object('a', TIMESTAMP '2020-01-01 00:00:00')
+  WHEN false THEN object('a', 1) ELSE object('a', 'x') END);
+SELECT typeof(CASE 1 WHEN 1 THEN object('a', 'x')
+  WHEN 2 THEN object('a', 1)
+  ELSE object('a', TIMESTAMP '2020-01-01 00:00:00') END);
 SET spark.sql.ansi.enabled=true;
 
 -- Equivalent STRUCT conditional widening remains unchanged.

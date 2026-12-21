@@ -1511,6 +1511,11 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
           trueLit -> objectCast(lit(objectInt), widenedFromInt),
           falseLit -> Cast(nullLit, widenedFromInt)),
         Some(objectCast(lit(objectLong), widenedFromInt))))
+    ruleTest(TypeCoercion.CaseWhenCoercion,
+      CaseWhen(Seq(trueLit -> lit(objectLong), falseLit -> nullLit), Some(lit(objectInt))),
+      CaseWhen(
+        Seq(trueLit -> lit(objectLong), falseLit -> Cast(nullLit, objectLong)),
+        Some(objectCast(lit(objectInt), objectLong))))
 
     ruleTest(TypeCoercion.IfCoercion,
       If(trueLit, lit(objectInt), lit(objectLong)),
@@ -1535,20 +1540,41 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
 
     val objectTimestamp = SqlObjectType(Array(StructField("a", TimestampType)))
     val objectString = SqlObjectType(Array(StructField("a", StringType)))
-    Seq(objectTimestamp, objectInt, objectString).permutations.foreach { dataTypes =>
-      val expressions = dataTypes.map(lit)
-      val widerType = SqlObjectType(Array(
-        dataTypes.head.fields.head.copy(dataType = StringType, nullable = true)))
-      val expected = expressions.map { expression =>
-        if (DataTypeUtils.sameType(expression.dataType, widerType)) {
-          expression
-        } else {
-          objectCast(expression, widerType)
+    withSQLConf(SQLConf.ANSI_ENABLED.key -> "false") {
+      Seq(objectTimestamp, objectInt, objectString).permutations.foreach { dataTypes =>
+        val expressions = dataTypes.map(lit)
+        val widerType = SqlObjectType(Array(
+          dataTypes.head.fields.head.copy(dataType = StringType, nullable = true)))
+        val expected = expressions.map { expression =>
+          if (DataTypeUtils.sameType(expression.dataType, widerType)) {
+            expression
+          } else {
+            objectCast(expression, widerType)
+          }
         }
+        ruleTest(TypeCoercion.FunctionArgumentConversion,
+          Coalesce(expressions),
+          Coalesce(expected))
       }
-      ruleTest(TypeCoercion.FunctionArgumentConversion,
-        Coalesce(expressions),
-        Coalesce(expected))
+
+      ruleTest(TypeCoercion.CaseWhenCoercion,
+        CaseWhen(
+          Seq(trueLit -> lit(objectTimestamp), falseLit -> lit(objectInt)),
+          Some(lit(objectString))),
+        CaseWhen(
+          Seq(
+            trueLit -> objectCast(lit(objectTimestamp), objectString),
+            falseLit -> objectCast(lit(objectInt), objectString)),
+          Some(lit(objectString))))
+      ruleTest(TypeCoercion.CaseWhenCoercion,
+        CaseWhen(
+          Seq(trueLit -> lit(objectString), falseLit -> lit(objectInt)),
+          Some(lit(objectTimestamp))),
+        CaseWhen(
+          Seq(
+            trueLit -> lit(objectString),
+            falseLit -> objectCast(lit(objectInt), objectString)),
+          Some(objectCast(lit(objectTimestamp), objectString))))
     }
 
     withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {

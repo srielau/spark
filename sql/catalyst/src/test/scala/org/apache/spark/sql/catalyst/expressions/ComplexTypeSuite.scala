@@ -2135,7 +2135,7 @@ class ComplexTypeSuite extends SparkFunSuite with ExpressionEvalHelper {
     assert(forged.checkInputDataTypes().isFailure)
 
     assert(valid.copy().checkInputDataTypes().isFailure)
-    assert(valid.copyObjectCast().checkInputDataTypes().isFailure)
+    assert(valid.copyObjectCast().checkInputDataTypes().isSuccess)
     assert(valid.copyObjectCast(dataType = objectLong).checkInputDataTypes().isFailure)
     assert(valid.copyObjectCast(
       child = Literal.create(Row(1L), objectLong)).checkInputDataTypes().isFailure)
