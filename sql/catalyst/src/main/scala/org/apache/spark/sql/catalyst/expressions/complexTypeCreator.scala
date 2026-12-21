@@ -18,10 +18,11 @@
 package org.apache.spark.sql.catalyst.expressions
 
 import scala.collection.mutable.ArrayBuffer
+import scala.util.control.NonFatal
 
 import org.apache.spark.SparkException
 import org.apache.spark.sql.catalyst.InternalRow
-import org.apache.spark.sql.catalyst.analysis.{Resolver, TypeCheckResult, TypeCoercion, TypeCoercionValidation, UnresolvedAttribute, UnresolvedExtractValue}
+import org.apache.spark.sql.catalyst.analysis.{ExpressionBuilder, Resolver, TypeCheckResult, TypeCoercion, TypeCoercionValidation, UnresolvedAttribute, UnresolvedExtractValue}
 import org.apache.spark.sql.catalyst.analysis.FunctionRegistry.{FUNC_ALIAS, FunctionBuilder}
 import org.apache.spark.sql.catalyst.analysis.TypeCheckResult.DataTypeMismatch
 import org.apache.spark.sql.catalyst.expressions.Cast._
@@ -661,6 +662,77 @@ case class CreateObjectValue(child: Expression, objectType: SqlObjectType)
 
   override protected def withNewChildInternal(
       newChild: Expression): CreateObjectValue = copy(child = newChild)
+}
+
+@ExpressionDescription(
+  usage = "_FUNC_(object, key1 [, key2, ...]) - Projects attributes from an object.",
+  arguments = """
+    Arguments:
+      * object - An OBJECT expression.
+      * keyN - A non-null, nonempty foldable STRING expression naming an attribute to project.
+  """,
+  examples = """
+    Examples:
+      > SELECT _FUNC_(object('a', 1, 'b', 2), 'b', 'a');
+       {"b":2,"a":1}
+  """,
+  since = "4.5.0",
+  group = "struct_funcs")
+object ObjectPickExpressionBuilder extends ExpressionBuilder {
+  override def build(funcName: String, expressions: Seq[Expression]): Expression = {
+    DataTypeErrors.checkObjectTypeEnabled()
+    if (expressions.length < 2) {
+      throw QueryCompilationErrors.wrongNumArgsError(
+        funcName, Seq("2 or more"), expressions.length)
+    }
+
+    val input = expressions.head
+    val objectType = input.dataType match {
+      case objectType: SqlObjectType => objectType
+      case _ =>
+        throw QueryCompilationErrors.unexpectedInputDataTypeError(
+          funcName, 1, SqlObjectType(Array.empty), input)
+    }
+    val resolver = SQLConf.get.resolver
+    val selected = expressions.tail.zipWithIndex.map { case (keyExpr, keyIndex) =>
+      val key = keyExpr.dataType match {
+        case NullType =>
+          throw QueryCompilationErrors.unexpectedNullError("key", keyExpr)
+        case _: StringType if !keyExpr.foldable =>
+          throw QueryCompilationErrors.nonFoldableArgumentError(
+            funcName, "key", keyExpr.dataType)
+        case _: StringType =>
+          val value = try keyExpr.eval(EmptyRow) catch {
+            case NonFatal(e) =>
+              throw QueryCompilationErrors.cannotEvaluateParameterError(
+                funcName, "key", keyExpr, e)
+          }
+          if (value == null) {
+            throw QueryCompilationErrors.unexpectedNullError("key", keyExpr)
+          }
+          value.toString
+        case _ =>
+          throw QueryCompilationErrors.unexpectedInputDataTypeError(
+            funcName, keyIndex + 2, StringType, keyExpr)
+      }
+      if (key.isEmpty) {
+        throw QueryCompilationErrors.noSuchStructFieldInGivenFieldsError(key, objectType.fields)
+      }
+      val field = ExtractValue(input, Literal(key), resolver).asInstanceOf[GetStructField]
+      (field.ordinal, objectType.fields(field.ordinal))
+    }
+    val resultType = SqlObjectType(selected.map(_._2).toArray)
+
+    With(input) { case Seq(inputRef) =>
+      val projected = CreateNamedStruct(selected.flatMap { case (ordinal, field) =>
+        Seq(Literal(field.name), GetStructField(inputRef, ordinal, Some(field.name)))
+      })
+      If(
+        IsNull(inputRef),
+        Literal.create(null, resultType),
+        CreateObjectValue(projected, resultType))
+    }
+  }
 }
 
 /**

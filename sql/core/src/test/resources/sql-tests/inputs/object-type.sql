@@ -114,6 +114,41 @@ SELECT object();
 SELECT struct(1 AS a, 2 AS b);
 SELECT named_struct('a', 1, 'b', 2);
 
+-- OBJECT_PICK projects source attributes in key order and preserves OBJECT identity.
+SET spark.sql.objectType.enabled=true;
+SET spark.sql.caseSensitive=false;
+SELECT object_pick(object('a', 1, 'b', 'x'), 'b', 'a');
+SELECT typeof(object_pick(object('a', 1, 'b', 'x'), 'b', 'a'));
+SELECT typeof(object_pick(object('Camel', 1, 'b', 2), 'camel'));
+SELECT object_pick(
+  object('a', CAST(NULL AS INT), 'nested', object('x', 2)), 'nested', 'a');
+SELECT object_pick(CAST(NULL AS OBJECT<a INT, b STRING>), 'b');
+SELECT object_pick(IF(true, object('a', 1, 'b', 2), object('a', 3L, 'b', 4)), 'a');
+SELECT object_pick(object('a', 1, 'b', 2), 'a').a;
+
+-- ASSERT ERROR: at least one key is required.
+SELECT object_pick(object('a', 1));
+
+-- ASSERT ERROR: keys must resolve once, be unique, and be nonempty foldable strings.
+SELECT object_pick(object('a', 1), 'missing');
+SELECT object_pick(object('a', 1), 'a', 'A');
+SELECT object_pick(object('a', 1), k) FROM VALUES ('a') AS t(k);
+SELECT object_pick(object('a', 1), NULL);
+SELECT object_pick(object('a', 1), '');
+SELECT object_pick(object('a', 1), 1);
+
+-- ASSERT ERROR: the first argument must be OBJECT.
+SELECT object_pick(named_struct('a', 1), 'a');
+
+SET spark.sql.caseSensitive=true;
+SELECT object_pick(object('A', 1, 'a', 2), 'a', 'A');
+-- ASSERT ERROR: differently cased keys do not resolve in case-sensitive mode.
+SELECT object_pick(object('a', 1), 'A');
+
+-- ASSERT ERROR: OBJECT_PICK is feature gated even when its input is not OBJECT.
+SET spark.sql.objectType.enabled=false;
+SELECT object_pick(named_struct('a', 1), 'a');
+
 -- Field access reads OBJECT attributes as STRUCT fields.
 SET spark.sql.objectType.enabled=true;
 SET spark.sql.caseSensitive=false;

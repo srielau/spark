@@ -884,6 +884,336 @@ spark.sql.caseSensitive	false
 
 
 -- !query
+SELECT object_pick(object('a', 1, 'b', 'x'), 'b', 'a')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(b, commonexpressionref().b, a, commonexpressionref().a), SqlObjectType(StructField(b,StringType,false),StructField(a,IntegerType,false))))), commonexpressiondef(object(a, 1, b, x))):object<b:string,a:int>>
+-- !query output
+{"b":"x","a":1}
+
+
+-- !query
+SELECT typeof(object_pick(object('a', 1, 'b', 'x'), 'b', 'a'))
+-- !query schema
+struct<typeof(with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(b, commonexpressionref().b, a, commonexpressionref().a), SqlObjectType(StructField(b,StringType,false),StructField(a,IntegerType,false))))), commonexpressiondef(object(a, 1, b, x)))):string>
+-- !query output
+object<b:string,a:int>
+
+
+-- !query
+SELECT typeof(object_pick(object('Camel', 1, 'b', 2), 'camel'))
+-- !query schema
+struct<typeof(with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(Camel, commonexpressionref().Camel), SqlObjectType(StructField(Camel,IntegerType,false))))), commonexpressiondef(object(Camel, 1, b, 2)))):string>
+-- !query output
+object<Camel:int>
+
+
+-- !query
+SELECT object_pick(
+  object('a', CAST(NULL AS INT), 'nested', object('x', 2)), 'nested', 'a')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(nested, commonexpressionref().nested, a, commonexpressionref().a), SqlObjectType(StructField(nested,SqlObjectType(StructField(x,IntegerType,false)),false),StructField(a,IntegerType,true))))), commonexpressiondef(object(a, CAST(NULL AS INT), nested, object(x, 2)))):object<nested:object<x:int>,a:int>>
+-- !query output
+{"nested":{"x":2},"a":null}
+
+
+-- !query
+SELECT object_pick(CAST(NULL AS OBJECT<a INT, b STRING>), 'b')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(b, commonexpressionref().b), SqlObjectType(StructField(b,StringType,true))))), commonexpressiondef(CAST(NULL AS OBJECT<a: INT, b: STRING>))):object<b:string>>
+-- !query output
+NULL
+
+
+-- !query
+SELECT object_pick(IF(true, object('a', 1, 'b', 2), object('a', 3L, 'b', 4)), 'a')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(a, commonexpressionref().a), SqlObjectType(StructField(a,LongType,false))))), commonexpressiondef((IF(true, object(a, 1, b, 2), object(a, 3, b, 4))))):object<a:bigint>>
+-- !query output
+{"a":1}
+
+
+-- !query
+SELECT object_pick(object('a', 1, 'b', 2), 'a').a
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(a, commonexpressionref().a), SqlObjectType(StructField(a,IntegerType,false))))), commonexpressiondef(object(a, 1, b, 2))).a:int>
+-- !query output
+1
+
+
+-- !query
+SELECT object_pick(object('a', 1))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "WRONG_NUM_ARGS.WITHOUT_SUGGESTION",
+  "sqlState" : "42605",
+  "messageParameters" : {
+    "actualNum" : "1",
+    "docroot" : "https://spark.apache.org/docs/latest",
+    "expectedNum" : "2 or more",
+    "functionName" : "`object_pick`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 34,
+    "fragment" : "object_pick(object('a', 1))"
+  } ]
+}
+
+
+-- !query
+SELECT object_pick(object('a', 1), 'missing')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`missing`",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 45,
+    "fragment" : "object_pick(object('a', 1), 'missing')"
+  } ]
+}
+
+
+-- !query
+SELECT object_pick(object('a', 1), 'a', 'A')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "OBJECT_DUPLICATE_ATTRIBUTE",
+  "sqlState" : "42711",
+  "messageParameters" : {
+    "attributeName" : "`a`",
+    "objectType" : "\"OBJECT<a: INT NOT NULL, a: INT NOT NULL>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 44,
+    "fragment" : "object_pick(object('a', 1), 'a', 'A')"
+  } ]
+}
+
+
+-- !query
+SELECT object_pick(object('a', 1), k) FROM VALUES ('a') AS t(k)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "NON_FOLDABLE_ARGUMENT",
+  "sqlState" : "42K08",
+  "messageParameters" : {
+    "funcName" : "`object_pick`",
+    "paramName" : "`key`",
+    "paramType" : "\"STRING\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 37,
+    "fragment" : "object_pick(object('a', 1), k)"
+  } ]
+}
+
+
+-- !query
+SELECT object_pick(object('a', 1), NULL)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.UNEXPECTED_NULL",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "exprName" : "`key`",
+    "sqlExpr" : "\"NULL\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 40,
+    "fragment" : "object_pick(object('a', 1), NULL)"
+  } ]
+}
+
+
+-- !query
+SELECT object_pick(object('a', 1), '')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "``",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 38,
+    "fragment" : "object_pick(object('a', 1), '')"
+  } ]
+}
+
+
+-- !query
+SELECT object_pick(object('a', 1), 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "UNEXPECTED_INPUT_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "functionName" : "`object_pick`",
+    "inputSql" : "\"1\"",
+    "inputType" : "\"INT\"",
+    "paramIndex" : "second",
+    "requiredType" : "\"STRING\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 37,
+    "fragment" : "object_pick(object('a', 1), 1)"
+  } ]
+}
+
+
+-- !query
+SELECT object_pick(named_struct('a', 1), 'a')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "UNEXPECTED_INPUT_TYPE",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "functionName" : "`object_pick`",
+    "inputSql" : "\"named_struct(a, 1)\"",
+    "inputType" : "\"STRUCT<a: INT NOT NULL>\"",
+    "paramIndex" : "first",
+    "requiredType" : "\"OBJECT<>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 45,
+    "fragment" : "object_pick(named_struct('a', 1), 'a')"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	true
+
+
+-- !query
+SELECT object_pick(object('A', 1, 'a', 2), 'a', 'A')
+-- !query schema
+struct<with((IF((commonexpressionref() IS NULL), NULL, createobjectvalue(named_struct(a, commonexpressionref().a, A, commonexpressionref().A), SqlObjectType(StructField(a,IntegerType,false),StructField(A,IntegerType,false))))), commonexpressiondef(object(A, 1, a, 2))):object<a:int,A:int>>
+-- !query output
+{"a":2,"A":1}
+
+
+-- !query
+SELECT object_pick(object('a', 1), 'A')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`A`",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 39,
+    "fragment" : "object_pick(object('a', 1), 'A')"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	false
+
+
+-- !query
+SELECT object_pick(named_struct('a', 1), 'a')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
 SELECT object('a', 1, 'b', 'x').a
 -- !query schema
 struct<object(a, 1, b, x).a:int>
