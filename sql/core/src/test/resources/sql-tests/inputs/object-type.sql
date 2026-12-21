@@ -441,6 +441,66 @@ SET spark.sql.caseSensitive=true;
 SELECT object('A', 1) UNION ALL SELECT object('a', CAST(2 AS BIGINT));
 SET spark.sql.caseSensitive=false;
 
+-- Conditional expressions widen matching OBJECT attributes and preserve OBJECT identity.
+SELECT o, typeof(o) FROM (
+  SELECT coalesce(object('a', 1), object('a', CAST(2 AS BIGINT))) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT coalesce(object('a', CAST(1 AS BIGINT)), object('a', 2)) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT coalesce(NULL, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT IF(false, object('a', CAST(1 AS BIGINT)), object('a', 2)) AS o);
+SELECT o, typeof(o) FROM (
+  SELECT CASE WHEN true THEN object('a', 1)
+    WHEN false THEN NULL ELSE object('a', CAST(2 AS BIGINT)) END AS o);
+SELECT o, typeof(o) FROM (
+  SELECT CASE 1 WHEN 1 THEN object('a', 1)
+    ELSE object('a', CAST(2 AS BIGINT)) END AS o);
+SELECT typeof(coalesce(
+  object('outer', object('a', 1)),
+  object('outer', object('a', CAST(2 AS BIGINT)))));
+SELECT typeof(coalesce(
+  array(object('a', 1)),
+  array(object('a', CAST(2 AS BIGINT)))));
+SELECT typeof(coalesce(
+  map('k', object('a', 1)),
+  map('k', object('a', CAST(2 AS BIGINT)))));
+SELECT typeof(IF(true, object('A', 1), object('a', CAST(2 AS BIGINT))));
+
+SET spark.sql.ansi.enabled=false;
+SELECT typeof(coalesce(
+  object('a', TIMESTAMP '2020-01-01 00:00:00'),
+  object('a', 1),
+  object('a', 'x')));
+SELECT typeof(coalesce(
+  object('a', 'x'),
+  object('a', 1),
+  object('a', TIMESTAMP '2020-01-01 00:00:00')));
+SET spark.sql.ansi.enabled=true;
+
+-- Equivalent STRUCT conditional widening remains unchanged.
+SELECT typeof(coalesce(named_struct('a', 1), named_struct('a', CAST(2 AS BIGINT))));
+
+-- ASSERT ERROR: OBJECT names must match positionally and degree must match.
+SELECT coalesce(object('a', 1), object('b', CAST(2 AS BIGINT)));
+SELECT IF(true,
+  object('a', 1, 'b', 2),
+  object('b', CAST(3 AS BIGINT), 'a', 4));
+SELECT CASE WHEN true THEN object('a', 1)
+  ELSE object('a', CAST(2 AS BIGINT), 'b', 3) END;
+
+-- ASSERT ERROR: OBJECT does not implicitly mix with other complex kinds.
+SELECT coalesce(object('a', 1), named_struct('a', CAST(2 AS BIGINT)));
+SELECT IF(true, object('a', 1), map('a', CAST(2 AS BIGINT)));
+SELECT CASE WHEN true THEN object('a', 1) ELSE parse_json('{"a":2}') END;
+
+SET spark.sql.caseSensitive=true;
+-- ASSERT ERROR: resolver-incompatible spelling is rejected.
+SELECT IF(true, object('A', 1), object('a', CAST(2 AS BIGINT)));
+SET spark.sql.caseSensitive=false;
+
 -- Explicit OBJECT casts match names and cast values with ordinary explicit rules.
 SELECT CAST(object('a', '1', 'b', 2) AS OBJECT<a INT, b BIGINT>);
 SELECT CAST(object('n', object('x', '3')) AS OBJECT<n OBJECT<x INT>>);

@@ -2830,6 +2830,342 @@ spark.sql.caseSensitive	false
 
 
 -- !query
+SELECT o, typeof(o) FROM (
+  SELECT coalesce(object('a', 1), object('a', CAST(2 AS BIGINT))) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT coalesce(object('a', CAST(1 AS BIGINT)), object('a', 2)) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT coalesce(NULL, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT IF(false, object('a', CAST(1 AS BIGINT)), object('a', 2)) AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":2}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT CASE WHEN true THEN object('a', 1)
+    WHEN false THEN NULL ELSE object('a', CAST(2 AS BIGINT)) END AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT o, typeof(o) FROM (
+  SELECT CASE 1 WHEN 1 THEN object('a', 1)
+    ELSE object('a', CAST(2 AS BIGINT)) END AS o)
+-- !query schema
+struct<o:object<a:bigint>,typeof(o):string>
+-- !query output
+{"a":1}	object<a:bigint>
+
+
+-- !query
+SELECT typeof(coalesce(
+  object('outer', object('a', 1)),
+  object('outer', object('a', CAST(2 AS BIGINT)))))
+-- !query schema
+struct<typeof(coalesce(object(outer, object(a, 1)), object(outer, object(a, CAST(2 AS BIGINT))))):string>
+-- !query output
+object<outer:object<a:bigint>>
+
+
+-- !query
+SELECT typeof(coalesce(
+  array(object('a', 1)),
+  array(object('a', CAST(2 AS BIGINT)))))
+-- !query schema
+struct<typeof(coalesce(array(object(a, 1)), array(object(a, CAST(2 AS BIGINT))))):string>
+-- !query output
+array<object<a:bigint>>
+
+
+-- !query
+SELECT typeof(coalesce(
+  map('k', object('a', 1)),
+  map('k', object('a', CAST(2 AS BIGINT)))))
+-- !query schema
+struct<typeof(coalesce(map(k, object(a, 1)), map(k, object(a, CAST(2 AS BIGINT))))):string>
+-- !query output
+map<string,object<a:bigint>>
+
+
+-- !query
+SELECT typeof(IF(true, object('A', 1), object('a', CAST(2 AS BIGINT))))
+-- !query schema
+struct<typeof((IF(true, object(A, 1), object(a, CAST(2 AS BIGINT))))):string>
+-- !query output
+object<A:bigint>
+
+
+-- !query
+SET spark.sql.ansi.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.ansi.enabled	false
+
+
+-- !query
+SELECT typeof(coalesce(
+  object('a', TIMESTAMP '2020-01-01 00:00:00'),
+  object('a', 1),
+  object('a', 'x')))
+-- !query schema
+struct<typeof(coalesce(object(a, TIMESTAMP '2020-01-01 00:00:00'), object(a, 1), object(a, x))):string>
+-- !query output
+object<a:string>
+
+
+-- !query
+SELECT typeof(coalesce(
+  object('a', 'x'),
+  object('a', 1),
+  object('a', TIMESTAMP '2020-01-01 00:00:00')))
+-- !query schema
+struct<typeof(coalesce(object(a, x), object(a, 1), object(a, TIMESTAMP '2020-01-01 00:00:00'))):string>
+-- !query output
+object<a:string>
+
+
+-- !query
+SET spark.sql.ansi.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.ansi.enabled	true
+
+
+-- !query
+SELECT typeof(coalesce(named_struct('a', 1), named_struct('a', CAST(2 AS BIGINT))))
+-- !query schema
+struct<typeof(coalesce(named_struct(a, 1), named_struct(a, CAST(2 AS BIGINT)))):string>
+-- !query output
+struct<a:bigint>
+
+
+-- !query
+SELECT coalesce(object('a', 1), object('b', CAST(2 AS BIGINT)))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.DATA_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "(\"OBJECT<a: INT NOT NULL>\" or \"OBJECT<b: BIGINT NOT NULL>\")",
+    "functionName" : "`coalesce`",
+    "sqlExpr" : "\"coalesce(object(a, 1), object(b, CAST(2 AS BIGINT)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 63,
+    "fragment" : "coalesce(object('a', 1), object('b', CAST(2 AS BIGINT)))"
+  } ]
+}
+
+
+-- !query
+SELECT IF(true,
+  object('a', 1, 'b', 2),
+  object('b', CAST(3 AS BIGINT), 'a', 4))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.DATA_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "[\"OBJECT<a: INT NOT NULL, b: INT NOT NULL>\", \"OBJECT<b: BIGINT NOT NULL, a: INT NOT NULL>\"]",
+    "functionName" : "`if`",
+    "sqlExpr" : "\"(IF(true, object(a, 1, b, 2), object(b, CAST(3 AS BIGINT), a, 4)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 83,
+    "fragment" : "IF(true,\n  object('a', 1, 'b', 2),\n  object('b', CAST(3 AS BIGINT), 'a', 4))"
+  } ]
+}
+
+
+-- !query
+SELECT CASE WHEN true THEN object('a', 1)
+  ELSE object('a', CAST(2 AS BIGINT), 'b', 3) END
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.DATA_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "[\"OBJECT<a: INT NOT NULL>\", \"OBJECT<a: BIGINT NOT NULL, b: INT NOT NULL>\"]",
+    "functionName" : "`casewhen`",
+    "sqlExpr" : "\"CASE WHEN true THEN object(a, 1) ELSE object(a, CAST(2 AS BIGINT), b, 3) END\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 91,
+    "fragment" : "CASE WHEN true THEN object('a', 1)\n  ELSE object('a', CAST(2 AS BIGINT), 'b', 3) END"
+  } ]
+}
+
+
+-- !query
+SELECT coalesce(object('a', 1), named_struct('a', CAST(2 AS BIGINT)))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.DATA_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "(\"OBJECT<a: INT NOT NULL>\" or \"STRUCT<a: BIGINT NOT NULL>\")",
+    "functionName" : "`coalesce`",
+    "sqlExpr" : "\"coalesce(object(a, 1), named_struct(a, CAST(2 AS BIGINT)))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 69,
+    "fragment" : "coalesce(object('a', 1), named_struct('a', CAST(2 AS BIGINT)))"
+  } ]
+}
+
+
+-- !query
+SELECT IF(true, object('a', 1), map('a', CAST(2 AS BIGINT)))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.DATA_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "[\"OBJECT<a: INT NOT NULL>\", \"MAP<STRING, BIGINT>\"]",
+    "functionName" : "`if`",
+    "sqlExpr" : "\"(IF(true, object(a, 1), map(a, CAST(2 AS BIGINT))))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 60,
+    "fragment" : "IF(true, object('a', 1), map('a', CAST(2 AS BIGINT)))"
+  } ]
+}
+
+
+-- !query
+SELECT CASE WHEN true THEN object('a', 1) ELSE parse_json('{"a":2}') END
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.DATA_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "[\"OBJECT<a: INT NOT NULL>\", \"VARIANT\"]",
+    "functionName" : "`casewhen`",
+    "sqlExpr" : "\"CASE WHEN true THEN object(a, 1) ELSE parse_json({\"a\":2}) END\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 72,
+    "fragment" : "CASE WHEN true THEN object('a', 1) ELSE parse_json('{\"a\":2}') END"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	true
+
+
+-- !query
+SELECT IF(true, object('A', 1), object('a', CAST(2 AS BIGINT)))
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.DATA_DIFF_TYPES",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "dataType" : "[\"OBJECT<A: INT NOT NULL>\", \"OBJECT<a: BIGINT NOT NULL>\"]",
+    "functionName" : "`if`",
+    "sqlExpr" : "\"(IF(true, object(A, 1), object(a, CAST(2 AS BIGINT))))\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 63,
+    "fragment" : "IF(true, object('A', 1), object('a', CAST(2 AS BIGINT)))"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.caseSensitive=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.caseSensitive	false
+
+
+-- !query
 SELECT CAST(object('a', '1', 'b', 2) AS OBJECT<a INT, b BIGINT>)
 -- !query schema
 struct<CAST(object(a, 1, b, 2) AS OBJECT<a: INT, b: BIGINT>):object<a:int,b:bigint>>

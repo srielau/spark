@@ -140,6 +140,96 @@ abstract class TypeCoercionHelper {
    */
   def findWiderCommonType(types: Seq[DataType]): Option[DataType]
 
+  protected def findWiderCommonTypeForObject(types: Seq[DataType]): Option[DataType] = {
+    if (!types.exists(_.existsRecursively(_.isInstanceOf[SqlObjectType]))) {
+      findWiderCommonType(types)
+    } else {
+      val nonNullTypes = types.filterNot(_ == NullType)
+      if (nonNullTypes.isEmpty) {
+        Some(NullType)
+      } else {
+        nonNullTypes.head match {
+          case _: SqlObjectType if nonNullTypes.forall(_.isInstanceOf[SqlObjectType]) =>
+            val objectTypes = nonNullTypes.map(_.asInstanceOf[SqlObjectType])
+            val firstFields = objectTypes.head.fields
+            if (objectTypes.forall(_.fields.length == firstFields.length)) {
+              firstFields.indices
+                .foldLeft(Option(ArrayBuffer.empty[StructField])) {
+                  case (Some(widerFields), index) =>
+                    val fields = objectTypes.map(_.fields(index))
+                    if (fields.tail.forall(field =>
+                        conf.resolver(fields.head.name, field.name))) {
+                      findWiderCommonTypeForObject(fields.map(_.dataType)).map { widerType =>
+                        widerFields += fields.head.copy(
+                          dataType = widerType,
+                          nullable = fields.exists(field =>
+                            field.nullable || Cast.forceNullable(field.dataType, widerType)))
+                      }
+                    } else {
+                      None
+                    }
+                  case _ => None
+                }
+                .map(fields => SqlObjectType(fields.toArray))
+            } else {
+              None
+            }
+          case _: ArrayType if nonNullTypes.forall(_.isInstanceOf[ArrayType]) =>
+            val arrayTypes = nonNullTypes.map(_.asInstanceOf[ArrayType])
+            findWiderCommonTypeForObject(arrayTypes.map(_.elementType)).map { widerType =>
+              ArrayType(
+                widerType,
+                arrayTypes.exists(arrayType =>
+                  arrayType.containsNull ||
+                    Cast.forceNullable(arrayType.elementType, widerType)))
+            }
+          case _: MapType if nonNullTypes.forall(_.isInstanceOf[MapType]) =>
+            val mapTypes = nonNullTypes.map(_.asInstanceOf[MapType])
+            findWiderCommonTypeForObject(mapTypes.map(_.keyType))
+              .filter(widerType =>
+                mapTypes.forall(mapType =>
+                  !Cast.forceNullable(mapType.keyType, widerType)))
+              .flatMap { widerKeyType =>
+                findWiderCommonTypeForObject(mapTypes.map(_.valueType)).map { widerValueType =>
+                  MapType(
+                    widerKeyType,
+                    widerValueType,
+                    mapTypes.exists(mapType =>
+                      mapType.valueContainsNull ||
+                        Cast.forceNullable(mapType.valueType, widerValueType)))
+                }
+              }
+          case _: StructType if nonNullTypes.forall(_.isInstanceOf[StructType]) =>
+            val structTypes = nonNullTypes.map(_.asInstanceOf[StructType])
+            val firstFields = structTypes.head.fields
+            if (structTypes.forall(_.fields.length == firstFields.length)) {
+              firstFields.indices.foldLeft(Option(new StructType())) {
+                case (Some(widerType), index) =>
+                  val fields = structTypes.map(_.fields(index))
+                  if (fields.tail.forall(field =>
+                      conf.resolver(fields.head.name, field.name))) {
+                    findWiderCommonTypeForObject(fields.map(_.dataType)).map { widerFieldType =>
+                      widerType.add(
+                        fields.head.name,
+                        widerFieldType,
+                        fields.exists(field =>
+                          field.nullable ||
+                            Cast.forceNullable(field.dataType, widerFieldType)))
+                    }
+                  } else {
+                    None
+                  }
+                case _ => None
+              }
+            } else {
+              None
+            }
+          case _ => None
+        }
+      }
+    }
+  }
+
   /**
    * Given an expected data type, try to cast the expression and return the cast expression.
    *
@@ -353,6 +443,34 @@ abstract class TypeCoercionHelper {
       Cast(expr, dt)
     } else {
       expr
+    }
+  }
+
+  private def findWiderCommonTypeForConditional(types: Seq[DataType]): Option[DataType] = {
+    if (types.exists(_.existsRecursively(_.isInstanceOf[SqlObjectType]))) {
+      findWiderCommonTypeForObject(types)
+    } else {
+      findWiderCommonType(types)
+    }
+  }
+
+  private def findWiderTypeForConditional(
+      leftType: DataType,
+      rightType: DataType): Option[DataType] = {
+    if (Seq(leftType, rightType).exists(_.existsRecursively(_.isInstanceOf[SqlObjectType]))) {
+      findWiderCommonTypeForObject(Seq(leftType, rightType))
+    } else {
+      findWiderTypeForTwo(leftType, rightType)
+    }
+  }
+
+  private def castIfNotSameTypeForConditional(expr: Expression, dt: DataType): Expression = {
+    if (!DataTypeUtils.sameType(expr.dataType, dt) &&
+        expr.dataType.existsRecursively(_.isInstanceOf[SqlObjectType]) &&
+        dt.existsRecursively(_.isInstanceOf[SqlObjectType])) {
+      Cast(expr, dt, Some(conf.sessionLocalTimeZone)).setObjectSetOperation()
+    } else {
+      castIfNotSameType(expr, dt)
     }
   }
 
@@ -580,9 +698,9 @@ abstract class TypeCoercionHelper {
       // compatible with every child column.
       case c @ Coalesce(es) if !haveSameType(c.inputTypesForMerging) =>
         val types = es.map(_.dataType)
-        findWiderCommonType(types) match {
+        findWiderCommonTypeForConditional(types) match {
           case Some(finalDataType) =>
-            Coalesce(es.map(castIfNotSameType(_, finalDataType)))
+            Coalesce(es.map(castIfNotSameTypeForConditional(_, finalDataType)))
           case None =>
             c
         }
@@ -694,14 +812,15 @@ abstract class TypeCoercionHelper {
   object CaseWhenTypeCoercion {
     def apply(expression: Expression): Expression = expression match {
       case c: CaseWhen if !haveSameType(c.inputTypesForMerging) =>
-        val maybeCommonType = findWiderCommonType(c.inputTypesForMerging)
+        val maybeCommonType = findWiderCommonTypeForConditional(c.inputTypesForMerging)
         maybeCommonType
           .map { commonType =>
             val newBranches = c.branches.map {
               case (condition, value) =>
-                (condition, castIfNotSameType(value, commonType))
+                (condition, castIfNotSameTypeForConditional(value, commonType))
             }
-            val newElseValue = c.elseValue.map(castIfNotSameType(_, commonType))
+            val newElseValue = c.elseValue.map(
+              castIfNotSameTypeForConditional(_, commonType))
             CaseWhen(newBranches, newElseValue)
           }
           .getOrElse(c)
@@ -718,10 +837,10 @@ abstract class TypeCoercionHelper {
     def apply(expression: Expression): Expression = expression match {
       // Find tightest common type for If, if the true value and false value have different types.
       case i @ If(pred, left, right) if !haveSameType(i.inputTypesForMerging) =>
-        findWiderTypeForTwo(left.dataType, right.dataType)
+        findWiderTypeForConditional(left.dataType, right.dataType)
           .map { widestType =>
-            val newLeft = castIfNotSameType(left, widestType)
-            val newRight = castIfNotSameType(right, widestType)
+            val newLeft = castIfNotSameTypeForConditional(left, widestType)
+            val newRight = castIfNotSameTypeForConditional(right, widestType)
             If(pred, newLeft, newRight)
           }
           .getOrElse(i) // If there is no applicable conversion, leave expression unchanged.

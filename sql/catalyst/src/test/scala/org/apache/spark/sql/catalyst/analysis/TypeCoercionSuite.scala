@@ -1471,6 +1471,128 @@ class TypeCoercionSuite extends TypeCoercionSuiteBase {
         Cast(intArrayLit, ArrayType(StringType)), strArrayLit)))
   }
 
+  test("conditional expressions widen OBJECT types") {
+    val intMetadata = new MetadataBuilder().putString("source", "int").build()
+    val longMetadata = new MetadataBuilder().putString("source", "long").build()
+    val objectInt = SqlObjectType(Array(
+      StructField("a", IntegerType, nullable = false, intMetadata)))
+    val objectLong = SqlObjectType(Array(
+      StructField("a", LongType, nullable = true, longMetadata)))
+    val widenedFromInt = SqlObjectType(Array(
+      StructField("a", LongType, nullable = true, intMetadata)))
+    val trueLit = Literal(true)
+    val falseLit = Literal(false)
+    val nullLit = Literal.create(null, NullType)
+
+    def lit(dataType: DataType): Literal = Literal.create(null, dataType)
+    def objectCast(expression: Expression, dataType: DataType): Cast = {
+      Cast(expression, dataType, Some(conf.sessionLocalTimeZone)).setObjectSetOperation()
+    }
+
+    ruleTest(TypeCoercion.FunctionArgumentConversion,
+      Coalesce(Seq(lit(objectInt), lit(objectLong))),
+      Coalesce(Seq(
+        objectCast(lit(objectInt), widenedFromInt),
+        objectCast(lit(objectLong), widenedFromInt))))
+    ruleTest(TypeCoercion.FunctionArgumentConversion,
+      Coalesce(Seq(lit(objectLong), lit(objectInt))),
+      Coalesce(Seq(lit(objectLong), objectCast(lit(objectInt), objectLong))))
+    ruleTest(TypeCoercion.FunctionArgumentConversion,
+      Coalesce(Seq(nullLit, lit(objectInt), lit(objectLong))),
+      Coalesce(Seq(
+        Cast(nullLit, widenedFromInt),
+        objectCast(lit(objectInt), widenedFromInt),
+        objectCast(lit(objectLong), widenedFromInt))))
+
+    ruleTest(TypeCoercion.CaseWhenCoercion,
+      CaseWhen(Seq(trueLit -> lit(objectInt), falseLit -> nullLit), Some(lit(objectLong))),
+      CaseWhen(
+        Seq(
+          trueLit -> objectCast(lit(objectInt), widenedFromInt),
+          falseLit -> Cast(nullLit, widenedFromInt)),
+        Some(objectCast(lit(objectLong), widenedFromInt))))
+
+    ruleTest(TypeCoercion.IfCoercion,
+      If(trueLit, lit(objectInt), lit(objectLong)),
+      If(
+        trueLit,
+        objectCast(lit(objectInt), widenedFromInt),
+        objectCast(lit(objectLong), widenedFromInt)))
+    ruleTest(TypeCoercion.IfCoercion,
+      If(trueLit, lit(objectLong), lit(objectInt)),
+      If(trueLit, lit(objectLong), objectCast(lit(objectInt), objectLong)))
+
+    val nestedInt = SqlObjectType(Array(StructField("n", objectInt, nullable = false)))
+    val nestedLong = SqlObjectType(Array(StructField("n", objectLong, nullable = false)))
+    val widenedNested = SqlObjectType(Array(
+      StructField("n", widenedFromInt, nullable = false)))
+    ruleTest(TypeCoercion.IfCoercion,
+      If(trueLit, lit(nestedInt), lit(nestedLong)),
+      If(
+        trueLit,
+        objectCast(lit(nestedInt), widenedNested),
+        objectCast(lit(nestedLong), widenedNested)))
+
+    val objectTimestamp = SqlObjectType(Array(StructField("a", TimestampType)))
+    val objectString = SqlObjectType(Array(StructField("a", StringType)))
+    Seq(objectTimestamp, objectInt, objectString).permutations.foreach { dataTypes =>
+      val expressions = dataTypes.map(lit)
+      val widerType = SqlObjectType(Array(
+        dataTypes.head.fields.head.copy(dataType = StringType, nullable = true)))
+      val expected = expressions.map { expression =>
+        if (DataTypeUtils.sameType(expression.dataType, widerType)) {
+          expression
+        } else {
+          objectCast(expression, widerType)
+        }
+      }
+      ruleTest(TypeCoercion.FunctionArgumentConversion,
+        Coalesce(expressions),
+        Coalesce(expected))
+    }
+
+    withSQLConf(SQLConf.CASE_SENSITIVE.key -> "false") {
+      val upperObject = SqlObjectType(Array(StructField("A", IntegerType)))
+      val widenedUpper = SqlObjectType(Array(StructField("A", LongType, nullable = true)))
+      ruleTest(TypeCoercion.IfCoercion,
+        If(trueLit, lit(upperObject), lit(objectLong)),
+        If(
+          trueLit,
+          objectCast(lit(upperObject), widenedUpper),
+          objectCast(lit(objectLong), widenedUpper)))
+    }
+
+    val objectTwo = SqlObjectType(Array(
+      StructField("a", IntegerType), StructField("b", LongType)))
+    val incompatibleTypes = Seq[DataType](
+      SqlObjectType(Array(StructField("a", IntegerType), StructField("c", LongType))),
+      SqlObjectType(Array(StructField("b", LongType), StructField("a", IntegerType))),
+      SqlObjectType(Array(StructField("a", IntegerType))),
+      StructType(Array(StructField("a", IntegerType), StructField("b", LongType))),
+      MapType(StringType, LongType),
+      VariantType)
+    incompatibleTypes.foreach { incompatibleType =>
+      val left = lit(objectTwo)
+      val right = lit(incompatibleType)
+      ruleTest(TypeCoercion.FunctionArgumentConversion,
+        Coalesce(Seq(left, right)),
+        Coalesce(Seq(left, right)))
+      ruleTest(TypeCoercion.CaseWhenCoercion,
+        CaseWhen(Seq(trueLit -> left), Some(right)),
+        CaseWhen(Seq(trueLit -> left), Some(right)))
+      ruleTest(TypeCoercion.IfCoercion,
+        If(trueLit, left, right),
+        If(trueLit, left, right))
+    }
+
+    val structInt = StructType(Array(StructField("a", IntegerType)))
+    val structLong = StructType(Array(StructField("a", LongType)))
+    ruleTest(TypeCoercion.FunctionArgumentConversion,
+      Coalesce(Seq(lit(structInt), lit(structLong))),
+      Coalesce(Seq(Cast(lit(structInt), structLong), lit(structLong))))
+    assert(TypeCoercion.findWiderTypeForTwo(objectInt, objectLong).isEmpty)
+  }
+
   test("CreateArray casts") {
     ruleTest(TypeCoercion.FunctionArgumentConversion,
       CreateArray(Literal(1.0)

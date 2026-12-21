@@ -1268,6 +1268,11 @@ case class Cast(
         cast.child.dataType == child.dataType &&
         cast.dataType == dataType
     }
+    cast.objectSetOperationTypes = objectSetOperationTypes.filter { _ =>
+      cast.child.resolved &&
+        cast.child.dataType == child.dataType &&
+        cast.dataType == dataType
+    }
     cast.addFields = addFields
     cast.renameFields = renameFields
     cast
