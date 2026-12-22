@@ -58,6 +58,12 @@ abstract class CTEInlineSuiteBase
             StructField("x", LongType, nullable = false).withComment("nested field"))),
           nullable = false)))
       assert(df.schema.map(_.dataType) === Seq(objectType, objectType))
+      val optimizedPlan = df.queryExecution.optimizedPlan
+      assert(optimizedPlan.output.map(_.dataType) === Seq(objectType, objectType))
+      assert(!optimizedPlan.exists {
+        case _: CTERelationRef | _: WithCTE => true
+        case _ => false
+      })
       assert(df.schema.forall(!_.nullable))
       checkAnswer(df, Row(Row(null, Row(1L)), Row(null, Row(1L))))
     }
