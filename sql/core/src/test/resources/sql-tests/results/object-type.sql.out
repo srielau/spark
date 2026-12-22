@@ -402,6 +402,272 @@ spark.sql.objectType.enabled	true
 
 
 -- !query
+SET spark.sql.legacy.storeAnalyzedPlanForView=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.legacy.storeAnalyzedPlanForView	false
+
+
+-- !query
+CREATE OR REPLACE TEMPORARY VIEW object_temp_sql (
+  aliased_object, scalar_alias, empty_alias, typed_null_alias, null_attribute_alias) AS
+SELECT object('outer', object('x', 1), 'empty', object()),
+  7,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT))
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT *, typeof(aliased_object), aliased_object.outer.x, typeof(aliased_object.empty),
+  typeof(empty_alias), empty_alias IS NULL,
+  typeof(typed_null_alias), typed_null_alias IS NULL,
+  null_attribute_alias IS NULL, null_attribute_alias.a IS NULL
+FROM object_temp_sql
+-- !query schema
+struct<aliased_object:object<outer:object<x:int>,empty:object<>>,scalar_alias:int,empty_alias:object<>,typed_null_alias:object<a:int>,null_attribute_alias:object<a:int>,typeof(aliased_object):string,x:int,typeof(aliased_object.empty):string,typeof(empty_alias):string,(empty_alias IS NULL):boolean,typeof(typed_null_alias):string,(typed_null_alias IS NULL):boolean,(null_attribute_alias IS NULL):boolean,(null_attribute_alias.a IS NULL):boolean>
+-- !query output
+{"outer":{"x":1},"empty":{}}	7	{}	NULL	{"a":null}	object<outer:object<x:int>,empty:object<>>	1	object<>	object<>	false	object<a:int>	true	false	true
+
+
+-- !query
+CREATE OR REPLACE TEMPORARY VIEW object_temp_sql (
+  aliased_object, scalar_alias, empty_alias, typed_null_alias, null_attribute_alias) AS
+SELECT object('outer', object('x', 2), 'empty', object()),
+  8,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT))
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT aliased_object.outer.x, scalar_alias FROM object_temp_sql
+-- !query schema
+struct<x:int,scalar_alias:int>
+-- !query output
+2	8
+
+
+-- !query
+SELECT aliased_object.missing FROM object_temp_sql
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`missing`",
+    "fields" : "`outer`, `empty`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 29,
+    "fragment" : "aliased_object.missing"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(aliased_object AS OBJECT<renamed INT>) FROM object_temp_sql
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(aliased_object AS OBJECT<renamed: INT>)\"",
+    "srcType" : "\"OBJECT<outer: OBJECT<x: INT NOT NULL> NOT NULL, empty: OBJECT<> NOT NULL>\"",
+    "targetType" : "\"OBJECT<renamed: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 50,
+    "fragment" : "CAST(aliased_object AS OBJECT<renamed INT>)"
+  } ]
+}
+
+
+-- !query
+DROP VIEW object_temp_sql
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET spark.sql.legacy.storeAnalyzedPlanForView=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.legacy.storeAnalyzedPlanForView	true
+
+
+-- !query
+CREATE TEMPORARY VIEW object_temp_analyzed AS
+SELECT IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(o), o.a FROM object_temp_analyzed
+-- !query schema
+struct<typeof(o):string,a:bigint>
+-- !query output
+object<a:bigint>	1
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	false
+
+
+-- !query
+SELECT typeof(o), o.a FROM object_temp_analyzed
+-- !query schema
+struct<typeof(o):string,a:bigint>
+-- !query output
+object<a:bigint>	1
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
+DROP VIEW object_temp_analyzed
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET spark.sql.legacy.storeAnalyzedPlanForView=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.legacy.storeAnalyzedPlanForView	false
+
+
+-- !query
+CREATE TEMPORARY VIEW object_temp_gate AS SELECT object('a', 1) AS o
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	false
+
+
+-- !query
+SELECT typeof(o), o.a FROM object_temp_gate
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+CREATE TEMPORARY VIEW object_temp_disabled AS SELECT object('a', 2) AS o
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+CREATE TEMPORARY VIEW scalar_temp_disabled AS SELECT 1 AS value
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT * FROM scalar_temp_disabled
+-- !query schema
+struct<value:int>
+-- !query output
+1
+
+
+-- !query
+DROP VIEW object_temp_gate
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP VIEW scalar_temp_disabled
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
   DEFAULT object('a', 1, 'nested', object('x', 2))
 -- !query schema

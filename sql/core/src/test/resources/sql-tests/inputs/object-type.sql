@@ -112,6 +112,58 @@ SELECT * FROM scalar;
 
 SET spark.sql.objectType.enabled=true;
 
+-- Local temporary views preserve OBJECT identity in original-SQL mode.
+SET spark.sql.legacy.storeAnalyzedPlanForView=false;
+CREATE OR REPLACE TEMPORARY VIEW object_temp_sql (
+  aliased_object, scalar_alias, empty_alias, typed_null_alias, null_attribute_alias) AS
+SELECT object('outer', object('x', 1), 'empty', object()),
+  7,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT));
+SELECT *, typeof(aliased_object), aliased_object.outer.x, typeof(aliased_object.empty),
+  typeof(empty_alias), empty_alias IS NULL,
+  typeof(typed_null_alias), typed_null_alias IS NULL,
+  null_attribute_alias IS NULL, null_attribute_alias.a IS NULL
+FROM object_temp_sql;
+
+-- Replacement keeps the ordinary local-temp-view behavior and the accepted OBJECT schema.
+CREATE OR REPLACE TEMPORARY VIEW object_temp_sql (
+  aliased_object, scalar_alias, empty_alias, typed_null_alias, null_attribute_alias) AS
+SELECT object('outer', object('x', 2), 'empty', object()),
+  8,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT));
+SELECT aliased_object.outer.x, scalar_alias FROM object_temp_sql;
+
+-- Invalid operations retain their existing structured errors through the view boundary.
+SELECT aliased_object.missing FROM object_temp_sql;
+SELECT CAST(aliased_object AS OBJECT<renamed INT>) FROM object_temp_sql;
+DROP VIEW object_temp_sql;
+
+-- Stored analyzed plans preserve OBJECT without reparsing SQL text.
+SET spark.sql.legacy.storeAnalyzedPlanForView=true;
+CREATE TEMPORARY VIEW object_temp_analyzed AS
+SELECT IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o;
+SELECT typeof(o), o.a FROM object_temp_analyzed;
+SET spark.sql.objectType.enabled=false;
+SELECT typeof(o), o.a FROM object_temp_analyzed;
+SET spark.sql.objectType.enabled=true;
+DROP VIEW object_temp_analyzed;
+
+-- Original-SQL views reparse with OBJECT gating; disabling OBJECT also blocks new construction.
+SET spark.sql.legacy.storeAnalyzedPlanForView=false;
+CREATE TEMPORARY VIEW object_temp_gate AS SELECT object('a', 1) AS o;
+SET spark.sql.objectType.enabled=false;
+SELECT typeof(o), o.a FROM object_temp_gate;
+CREATE TEMPORARY VIEW object_temp_disabled AS SELECT object('a', 2) AS o;
+CREATE TEMPORARY VIEW scalar_temp_disabled AS SELECT 1 AS value;
+SELECT * FROM scalar_temp_disabled;
+DROP VIEW object_temp_gate;
+DROP VIEW scalar_temp_disabled;
+SET spark.sql.objectType.enabled=true;
+
 -- Session variables preserve OBJECT identity across declaration, assignment, and readback.
 DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
   DEFAULT object('a', 1, 'nested', object('x', 2));

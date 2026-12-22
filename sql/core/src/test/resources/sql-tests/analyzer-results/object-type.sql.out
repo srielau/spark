@@ -429,6 +429,263 @@ SetCommand (spark.sql.objectType.enabled,Some(true))
 
 
 -- !query
+SET spark.sql.legacy.storeAnalyzedPlanForView=false
+-- !query analysis
+SetCommand (spark.sql.legacy.storeAnalyzedPlanForView,Some(false))
+
+
+-- !query
+CREATE OR REPLACE TEMPORARY VIEW object_temp_sql (
+  aliased_object, scalar_alias, empty_alias, typed_null_alias, null_attribute_alias) AS
+SELECT object('outer', object('x', 1), 'empty', object()),
+  7,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT))
+-- !query analysis
+CreateViewCommand `object_temp_sql`, [(aliased_object,None), (scalar_alias,None), (empty_alias,None), (typed_null_alias,None), (null_attribute_alias,None)], SELECT object('outer', object('x', 1), 'empty', object()),
+  7,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT)), false, true, LocalTempView, UNSUPPORTED, true
+   +- Project [object(outer, object(x, 1), empty, object()) AS object(outer, object(x, 1), empty, object())#x, 7 AS 7#x, object() AS object()#x, cast(null as object<a:int>) AS CAST(NULL AS OBJECT<a: INT>)#x, object(a, cast(null as int)) AS object(a, CAST(NULL AS INT))#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT *, typeof(aliased_object), aliased_object.outer.x, typeof(aliased_object.empty),
+  typeof(empty_alias), empty_alias IS NULL,
+  typeof(typed_null_alias), typed_null_alias IS NULL,
+  null_attribute_alias IS NULL, null_attribute_alias.a IS NULL
+FROM object_temp_sql
+-- !query analysis
+Project [aliased_object#x, scalar_alias#x, empty_alias#x, typed_null_alias#x, null_attribute_alias#x, typeof(aliased_object#x) AS typeof(aliased_object)#x, aliased_object#x.outer.x AS x#x, typeof(aliased_object#x.empty) AS typeof(aliased_object.empty)#x, typeof(empty_alias#x) AS typeof(empty_alias)#x, isnull(empty_alias#x) AS (empty_alias IS NULL)#x, typeof(typed_null_alias#x) AS typeof(typed_null_alias)#x, isnull(typed_null_alias#x) AS (typed_null_alias IS NULL)#x, isnull(null_attribute_alias#x) AS (null_attribute_alias IS NULL)#x, isnull(null_attribute_alias#x.a) AS (null_attribute_alias.a IS NULL)#x]
++- SubqueryAlias object_temp_sql
+   +- View (`object_temp_sql`, [aliased_object#x, scalar_alias#x, empty_alias#x, typed_null_alias#x, null_attribute_alias#x])
+      +- Project [cast(object(outer, object(x, 1), empty, object())#x as object<outer:object<x:int>,empty:object<>>) AS aliased_object#x, cast(7#x as int) AS scalar_alias#x, cast(object()#x as object<>) AS empty_alias#x, cast(CAST(NULL AS OBJECT<a: INT>)#x as object<a:int>) AS typed_null_alias#x, cast(object(a, CAST(NULL AS INT))#x as object<a:int>) AS null_attribute_alias#x]
+         +- Project [object(outer, object(x, 1), empty, object()) AS object(outer, object(x, 1), empty, object())#x, 7 AS 7#x, object() AS object()#x, cast(null as object<a:int>) AS CAST(NULL AS OBJECT<a: INT>)#x, object(a, cast(null as int)) AS object(a, CAST(NULL AS INT))#x]
+            +- OneRowRelation
+
+
+-- !query
+CREATE OR REPLACE TEMPORARY VIEW object_temp_sql (
+  aliased_object, scalar_alias, empty_alias, typed_null_alias, null_attribute_alias) AS
+SELECT object('outer', object('x', 2), 'empty', object()),
+  8,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT))
+-- !query analysis
+CreateViewCommand `object_temp_sql`, [(aliased_object,None), (scalar_alias,None), (empty_alias,None), (typed_null_alias,None), (null_attribute_alias,None)], SELECT object('outer', object('x', 2), 'empty', object()),
+  8,
+  object(),
+  CAST(NULL AS OBJECT<a INT>),
+  object('a', CAST(NULL AS INT)), false, true, LocalTempView, UNSUPPORTED, true
+   +- Project [object(outer, object(x, 2), empty, object()) AS object(outer, object(x, 2), empty, object())#x, 8 AS 8#x, object() AS object()#x, cast(null as object<a:int>) AS CAST(NULL AS OBJECT<a: INT>)#x, object(a, cast(null as int)) AS object(a, CAST(NULL AS INT))#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT aliased_object.outer.x, scalar_alias FROM object_temp_sql
+-- !query analysis
+Project [aliased_object#x.outer.x AS x#x, scalar_alias#x]
++- SubqueryAlias object_temp_sql
+   +- View (`object_temp_sql`, [aliased_object#x, scalar_alias#x, empty_alias#x, typed_null_alias#x, null_attribute_alias#x])
+      +- Project [cast(object(outer, object(x, 2), empty, object())#x as object<outer:object<x:int>,empty:object<>>) AS aliased_object#x, cast(8#x as int) AS scalar_alias#x, cast(object()#x as object<>) AS empty_alias#x, cast(CAST(NULL AS OBJECT<a: INT>)#x as object<a:int>) AS typed_null_alias#x, cast(object(a, CAST(NULL AS INT))#x as object<a:int>) AS null_attribute_alias#x]
+         +- Project [object(outer, object(x, 2), empty, object()) AS object(outer, object(x, 2), empty, object())#x, 8 AS 8#x, object() AS object()#x, cast(null as object<a:int>) AS CAST(NULL AS OBJECT<a: INT>)#x, object(a, cast(null as int)) AS object(a, CAST(NULL AS INT))#x]
+            +- OneRowRelation
+
+
+-- !query
+SELECT aliased_object.missing FROM object_temp_sql
+-- !query analysis
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`missing`",
+    "fields" : "`outer`, `empty`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 29,
+    "fragment" : "aliased_object.missing"
+  } ]
+}
+
+
+-- !query
+SELECT CAST(aliased_object AS OBJECT<renamed INT>) FROM object_temp_sql
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(aliased_object AS OBJECT<renamed: INT>)\"",
+    "srcType" : "\"OBJECT<outer: OBJECT<x: INT NOT NULL> NOT NULL, empty: OBJECT<> NOT NULL>\"",
+    "targetType" : "\"OBJECT<renamed: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 50,
+    "fragment" : "CAST(aliased_object AS OBJECT<renamed INT>)"
+  } ]
+}
+
+
+-- !query
+DROP VIEW object_temp_sql
+-- !query analysis
+DropTempViewCommand object_temp_sql, false
+
+
+-- !query
+SET spark.sql.legacy.storeAnalyzedPlanForView=true
+-- !query analysis
+SetCommand (spark.sql.legacy.storeAnalyzedPlanForView,Some(true))
+
+
+-- !query
+CREATE TEMPORARY VIEW object_temp_analyzed AS
+SELECT IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o
+-- !query analysis
+CreateViewCommand `object_temp_analyzed`, SELECT IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS o, false, false, LocalTempView, UNSUPPORTED, true
+   +- Project [if (true) cast(object(a, 1) as object<a:bigint>) else object(a, cast(2 as bigint)) AS o#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT typeof(o), o.a FROM object_temp_analyzed
+-- !query analysis
+Project [typeof(o#x) AS typeof(o)#x, o#x.a AS a#xL]
++- SubqueryAlias object_temp_analyzed
+   +- View (`object_temp_analyzed`, [o#x])
+      +- Project [if (true) cast(object(a, 1) as object<a:bigint>) else object(a, cast(2 as bigint)) AS o#x]
+         +- OneRowRelation
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(false))
+
+
+-- !query
+SELECT typeof(o), o.a FROM object_temp_analyzed
+-- !query analysis
+Project [typeof(o#x) AS typeof(o)#x, o#x.a AS a#xL]
++- SubqueryAlias object_temp_analyzed
+   +- View (`object_temp_analyzed`, [o#x])
+      +- Project [if (true) cast(object(a, 1) as object<a:bigint>) else object(a, cast(2 as bigint)) AS o#x]
+         +- OneRowRelation
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(true))
+
+
+-- !query
+DROP VIEW object_temp_analyzed
+-- !query analysis
+DropTempViewCommand object_temp_analyzed, false
+
+
+-- !query
+SET spark.sql.legacy.storeAnalyzedPlanForView=false
+-- !query analysis
+SetCommand (spark.sql.legacy.storeAnalyzedPlanForView,Some(false))
+
+
+-- !query
+CREATE TEMPORARY VIEW object_temp_gate AS SELECT object('a', 1) AS o
+-- !query analysis
+CreateViewCommand `object_temp_gate`, SELECT object('a', 1) AS o, false, false, LocalTempView, UNSUPPORTED, true
+   +- Project [object(a, 1) AS o#x]
+      +- OneRowRelation
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(false))
+
+
+-- !query
+SELECT typeof(o), o.a FROM object_temp_gate
+-- !query analysis
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+CREATE TEMPORARY VIEW object_temp_disabled AS SELECT object('a', 2) AS o
+-- !query analysis
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+CREATE TEMPORARY VIEW scalar_temp_disabled AS SELECT 1 AS value
+-- !query analysis
+CreateViewCommand `scalar_temp_disabled`, SELECT 1 AS value, false, false, LocalTempView, UNSUPPORTED, true
+   +- Project [1 AS value#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT * FROM scalar_temp_disabled
+-- !query analysis
+Project [value#x]
++- SubqueryAlias scalar_temp_disabled
+   +- View (`scalar_temp_disabled`, [value#x])
+      +- Project [cast(value#x as int) AS value#x]
+         +- Project [1 AS value#x]
+            +- OneRowRelation
+
+
+-- !query
+DROP VIEW object_temp_gate
+-- !query analysis
+DropTempViewCommand object_temp_gate, false
+
+
+-- !query
+DROP VIEW scalar_temp_disabled
+-- !query analysis
+DropTempViewCommand scalar_temp_disabled, false
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(true))
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
   DEFAULT object('a', 1, 'nested', object('x', 2))
 -- !query analysis
