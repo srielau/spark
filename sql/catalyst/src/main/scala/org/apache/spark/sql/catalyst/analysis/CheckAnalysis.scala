@@ -32,7 +32,7 @@ import org.apache.spark.sql.catalyst.trees.TreePattern.{LATERAL_COLUMN_ALIAS_REF
 import org.apache.spark.sql.catalyst.util.{CharVarcharUtils, StoredExpressionText, StringUtils, TypeUtils}
 import org.apache.spark.sql.connector.catalog.{CatalogV2Util, LookupCatalog}
 import org.apache.spark.sql.connector.catalog.constraints.Check
-import org.apache.spark.sql.errors.{QueryCompilationErrors, QueryErrorsBase}
+import org.apache.spark.sql.errors.{DataTypeErrors, QueryCompilationErrors, QueryErrorsBase}
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.types._
 import org.apache.spark.util.ArrayImplicits._
@@ -1030,6 +1030,10 @@ trait CheckAnalysis extends LookupCatalog with QueryErrorsBase with PlanToString
 
           case alter: AlterTableCommand =>
             AlterTableValidation.validate(alter, this)
+
+          case c: CreateVariable if c.resolved && !conf.objectTypeEnabled &&
+              c.defaultExpr.dataType.existsRecursively(_.isInstanceOf[SqlObjectType]) =>
+            throw DataTypeErrors.objectTypeNotEnabledError()
 
           case c: CreateVariable
               if c.resolved && c.defaultExpr.child.containsPattern(PLAN_EXPRESSION) =>

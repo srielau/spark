@@ -53,6 +53,10 @@ SELECT typeof(object_typed_null), object_typed_null IS NULL;
 DECLARE OR REPLACE VARIABLE object_default_null OBJECT<a BIGINT> DEFAULT NULL;
 SELECT typeof(object_default_null), object_default_null IS NULL;
 
+DECLARE OR REPLACE VARIABLE object_resolved_null OBJECT<a BIGINT>
+  DEFAULT IF(true, NULL, NULL);
+SELECT typeof(object_resolved_null), object_resolved_null IS NULL;
+
 DECLARE OR REPLACE VARIABLE object_inferred = object(
   'outer', object('x', 1),
   'empty', object(),
@@ -98,6 +102,7 @@ DECLARE OR REPLACE VARIABLE object_default_struct OBJECT<a BIGINT>
 SET spark.sql.objectType.enabled=false;
 DECLARE OR REPLACE VARIABLE object_disabled OBJECT<a INT>;
 DECLARE OR REPLACE VARIABLE object_disabled_default = object('a', 1);
+DECLARE OR REPLACE VARIABLE object_disabled_inferred = object_inferred;
 DECLARE OR REPLACE VARIABLE scalar_enabled INT DEFAULT 1;
 SET VARIABLE scalar_enabled = 2;
 SELECT scalar_enabled;
@@ -107,6 +112,7 @@ SET spark.sql.objectType.enabled=true;
 DROP TEMPORARY VARIABLE object_explicit;
 DROP TEMPORARY VARIABLE object_typed_null;
 DROP TEMPORARY VARIABLE object_default_null;
+DROP TEMPORARY VARIABLE object_resolved_null;
 DROP TEMPORARY VARIABLE object_inferred;
 DROP TEMPORARY VARIABLE object_conditional;
 DROP TEMPORARY VARIABLE object_empty;

@@ -276,6 +276,23 @@ object<a:bigint>	true
 
 
 -- !query
+DECLARE OR REPLACE VARIABLE object_resolved_null OBJECT<a BIGINT>
+  DEFAULT IF(true, NULL, NULL)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_resolved_null), object_resolved_null IS NULL
+-- !query schema
+struct<typeof(variablereference(system.session.object_resolved_null=CAST(NULL AS OBJECT<a: BIGINT>))):string,(variablereference(system.session.object_resolved_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL):boolean>
+-- !query output
+object<a:bigint>	true
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE object_inferred = object(
   'outer', object('x', 1),
   'empty', object(),
@@ -623,6 +640,23 @@ org.apache.spark.SparkException
 
 
 -- !query
+DECLARE OR REPLACE VARIABLE object_disabled_inferred = object_inferred
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE scalar_enabled INT DEFAULT 1
 -- !query schema
 struct<>
@@ -680,6 +714,14 @@ struct<>
 
 -- !query
 DROP TEMPORARY VARIABLE object_default_null
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_resolved_null
 -- !query schema
 struct<>
 -- !query output

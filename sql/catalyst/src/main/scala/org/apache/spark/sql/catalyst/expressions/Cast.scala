@@ -1434,7 +1434,8 @@ case class Cast(
       } else {
         canCastFn
       }
-      Cast.canCastForObjectAssignment(child.dataType, dataType, assignmentCastFn)
+      child.dataType == NullType ||
+        Cast.canCastForObjectAssignment(child.dataType, dataType, assignmentCastFn)
     } else if (containsTag(Cast.BY_TABLE_INSERTION)) {
       Cast.canCastForTableInsertion(child.dataType, dataType, canCastFn)
     } else if (containsTag(Cast.OBJECT_EQUALITY)) {

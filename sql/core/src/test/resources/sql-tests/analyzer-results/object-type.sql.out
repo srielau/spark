@@ -242,6 +242,21 @@ Project [typeof(variablereference(system.session.object_default_null=CAST(NULL A
 
 
 -- !query
+DECLARE OR REPLACE VARIABLE object_resolved_null OBJECT<a BIGINT>
+  DEFAULT IF(true, NULL, NULL)
+-- !query analysis
+CreateVariable default(cast(if (true) null else null as object<a:bigint>), sql='IF(true, NULL, NULL)'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_resolved_null
+
+
+-- !query
+SELECT typeof(object_resolved_null), object_resolved_null IS NULL
+-- !query analysis
+Project [typeof(variablereference(system.session.object_resolved_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS typeof(variablereference(system.session.object_resolved_null=CAST(NULL AS OBJECT<a: BIGINT>)))#x, isnull(variablereference(system.session.object_resolved_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS (variablereference(system.session.object_resolved_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL)#x]
++- OneRowRelation
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE object_inferred = object(
   'outer', object('x', 1),
   'empty', object(),
@@ -560,6 +575,21 @@ org.apache.spark.SparkException
 
 
 -- !query
+DECLARE OR REPLACE VARIABLE object_disabled_inferred = object_inferred
+-- !query analysis
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE scalar_enabled INT DEFAULT 1
 -- !query analysis
 CreateVariable default(cast(1 as int), sql='1'), true
@@ -613,6 +643,13 @@ DROP TEMPORARY VARIABLE object_default_null
 -- !query analysis
 DropVariable false
 +- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_default_null
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_resolved_null
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_resolved_null
 
 
 -- !query
