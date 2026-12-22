@@ -28,6 +28,7 @@ import org.apache.spark.sql.catalyst.expressions.{Explode, Literal}
 import org.apache.spark.sql.connector.catalog.CatalogManager
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.test.SharedSparkSession
+import org.apache.spark.sql.types.{IntegerType, LongType, SqlObjectType, StringType, StructField}
 
 /**
  * Test suite for SQL user-defined functions (UDFs).
@@ -665,6 +666,46 @@ class SQLFunctionSuite extends SharedSparkSession {
           |RETURN SELECT x
           |""".stripMargin)
       checkAnswer(sql("SELECT * FROM tvf(null_udf(1))"), Row(null))
+    }
+  }
+
+  test("SPARK-62184: temporary scalar SQL functions preserve OBJECT results per session") {
+    withSQLConf(SQLConf.OBJECT_TYPE_ENABLED.key -> "true") {
+      withUserDefinedFunction("object_session_fn" -> true) {
+        sql(
+          """CREATE TEMPORARY FUNCTION object_session_fn(id INT, label STRING)
+            |RETURNS OBJECT<a BIGINT, nested OBJECT<b STRING>, empty OBJECT<>,
+            |  null_attribute INT>
+            |RETURN object('a', id, 'nested', object('b', label), 'empty', object(),
+            |  'null_attribute', CAST(NULL AS INT))
+            |""".stripMargin)
+        val result = sql("SELECT object_session_fn(1, 'value') AS o")
+        val expectedType = SqlObjectType(Array(
+          StructField("a", LongType),
+          StructField("nested", SqlObjectType(Array(StructField("b", StringType)))),
+          StructField("empty", SqlObjectType(Array.empty[StructField])),
+          StructField("null_attribute", IntegerType)))
+        assert(result.schema.head.dataType === expectedType)
+        checkAnswer(result, Row(Row(1L, Row("value"), Row(), null)))
+
+        val projected = sql(
+          """WITH invoked AS (
+            |  SELECT object_session_fn(1, 'value') AS result, 7 AS sibling
+            |)
+            |SELECT typeof(result), result.a, result.nested.b, typeof(result.empty),
+            |  result.null_attribute IS NULL, sibling
+            |FROM invoked
+            |""".stripMargin)
+        checkAnswer(projected, Row(
+          "object<a:bigint,nested:object<b:string>,empty:object<>,null_attribute:int>",
+          1L, "value", "object<>", true, 7))
+
+        val isolated = spark.newSession()
+        val e = intercept[AnalysisException] {
+          isolated.sql("SELECT object_session_fn(1, 'value')").collect()
+        }
+        assert(e.getCondition === "UNRESOLVED_ROUTINE", e.getMessage)
+      }
     }
   }
 

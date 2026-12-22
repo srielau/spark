@@ -20,6 +20,7 @@ package org.apache.spark.sql.catalyst.analysis
 import org.apache.spark.sql.catalyst.catalog.SQLFunction
 import org.apache.spark.sql.catalyst.expressions.{Expression, UnaryExpression, Unevaluable}
 import org.apache.spark.sql.catalyst.trees.TreePattern.{SQL_FUNCTION_EXPRESSION, SQL_SCALAR_FUNCTION, TreePattern}
+import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.types.DataType
 
 /**
@@ -45,6 +46,19 @@ case class SQLFunctionExpression(
  */
 case class SQLScalarFunction(function: SQLFunction, inputs: Seq[Expression], child: Expression)
     extends UnaryExpression with Unevaluable {
+  override lazy val resolved: Boolean = {
+    if (function.name.database.isEmpty) {
+      val functionConf = Analyzer.buildSQLFunctionConf(
+        function = function,
+        applySessionOverrides = true,
+        alwaysSetAnsiValue = false)
+      SQLConf.withExistingConf(functionConf) {
+        childrenResolved && checkInputDataTypes().isSuccess
+      }
+    } else {
+      childrenResolved && checkInputDataTypes().isSuccess
+    }
+  }
   override def dataType: DataType = child.dataType
   override def toString: String = s"${function.name}(${inputs.mkString(", ")})"
   override def sql: String = s"${function.name}(${inputs.map(_.sql).mkString(", ")})"

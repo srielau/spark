@@ -6747,6 +6747,14 @@ struct<CAST(object(A, 1) AS OBJECT<a: INT, b: INT> ADD FIELDS):object<a:int,b:in
 
 
 -- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
 SET spark.sql.caseSensitive=false
 -- !query schema
 struct<key:string,value:string>
@@ -6802,6 +6810,204 @@ DROP TEMPORARY FUNCTION object_return_widen
 struct<>
 -- !query output
 
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_invocation(id INT, label STRING)
+  RETURNS OBJECT<a BIGINT, label STRING, nested OBJECT<x INT>, empty OBJECT<>,
+    null_attribute INT>
+  RETURN object(
+    'A', id,
+    'label', label,
+    'nested', object('x', id + 1),
+    'empty', object(),
+    'null_attribute', CAST(NULL AS INT))
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT object_return_invocation(1, 'value') AS result, 7 AS sibling
+-- !query schema
+struct<result:object<a:bigint,label:string,nested:object<x:int>,empty:object<>,null_attribute:int>,sibling:int>
+-- !query output
+{"a":1,"label":"value","nested":{"x":2},"empty":{},"null_attribute":null}	7
+
+
+-- !query
+SELECT typeof(object_return_invocation(1, 'value')),
+  object_return_invocation(1, 'value').a,
+  object_return_invocation(1, 'value').label,
+  typeof(object_return_invocation(1, 'value').nested),
+  object_return_invocation(1, 'value').nested.x,
+  typeof(object_return_invocation(1, 'value').empty),
+  object_return_invocation(1, 'value').empty IS NULL,
+  object_return_invocation(1, 'value').null_attribute IS NULL
+-- !query schema
+struct<typeof(object_return_invocation(1, value)):string,object_return_invocation(1, value).a:bigint,object_return_invocation(1, value).label:string,typeof(object_return_invocation(1, value).nested):string,object_return_invocation(1, value).nested.x:int,typeof(object_return_invocation(1, value).empty):string,(object_return_invocation(1, value).empty IS NULL):boolean,(object_return_invocation(1, value).null_attribute IS NULL):boolean>
+-- !query output
+object<a:bigint,label:string,nested:object<x:int>,empty:object<>,null_attribute:int>	1	value	object<x:int>	2	object<>	false	true
+
+
+-- !query
+DROP TEMPORARY FUNCTION object_return_invocation
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_null()
+  RETURNS OBJECT<a INT> RETURN CAST(NULL AS OBJECT<a INT>)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(result), result IS NULL
+FROM (SELECT object_return_null() AS result)
+-- !query schema
+struct<typeof(result):string,(result IS NULL):boolean>
+-- !query output
+object<a:int>	true
+
+
+-- !query
+DROP TEMPORARY FUNCTION object_return_null
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_replace()
+  RETURNS OBJECT<a INT> RETURN object('a', 1)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(result), result.a
+FROM (SELECT IF(true, object_return_replace(), object('a', 2)) AS result)
+-- !query schema
+struct<typeof(result):string,a:int>
+-- !query output
+object<a:int>	1
+
+
+-- !query
+CREATE OR REPLACE TEMPORARY FUNCTION object_return_replace()
+  RETURNS OBJECT<b STRING> RETURN object('b', 'replaced')
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_return_replace()), object_return_replace().b
+-- !query schema
+struct<typeof(object_return_replace()):string,object_return_replace().b:string>
+-- !query output
+object<b:string>	replaced
+
+
+-- !query
+DROP TEMPORARY FUNCTION object_return_replace
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT object_return_replace()
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "UNRESOLVED_ROUTINE",
+  "sqlState" : "42883",
+  "messageParameters" : {
+    "routineName" : "`object_return_replace`",
+    "searchPath" : "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`]"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 30,
+    "fragment" : "object_return_replace()"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	false
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_disabled()
+  RETURNS OBJECT<a INT> RETURN object('a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+CREATE TEMPORARY FUNCTION scalar_return_enabled(x INT)
+  RETURNS INT RETURN x + 1
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT scalar_return_enabled(1)
+-- !query schema
+struct<scalar_return_enabled(1):int>
+-- !query output
+2
+
+
+-- !query
+DROP TEMPORARY FUNCTION scalar_return_enabled
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
 
 
 -- !query

@@ -6227,6 +6227,12 @@ Project [cast(object(A, 1) as object<a:int,b:int> ADD FIELDS) AS CAST(object(A, 
 
 
 -- !query
+SET spark.sql.objectType.enabled=true
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(true))
+
+
+-- !query
 SET spark.sql.caseSensitive=false
 -- !query analysis
 SetCommand (spark.sql.caseSensitive,Some(false))
@@ -6272,6 +6278,188 @@ Project [object_return_widen() AS object_return_widen()#x]
 DROP TEMPORARY FUNCTION object_return_widen
 -- !query analysis
 DropFunctionCommand object_return_widen, false, true
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_invocation(id INT, label STRING)
+  RETURNS OBJECT<a BIGINT, label STRING, nested OBJECT<x INT>, empty OBJECT<>,
+    null_attribute INT>
+  RETURN object(
+    'A', id,
+    'label', label,
+    'nested', object('x', id + 1),
+    'empty', object(),
+    'null_attribute', CAST(NULL AS INT))
+-- !query analysis
+CreateSQLFunctionCommand object_return_invocation, id INT, label STRING, OBJECT<a BIGINT, label STRING, nested OBJECT<x INT>, empty OBJECT<>,
+    null_attribute INT>, object(
+    'A', id,
+    'label', label,
+    'nested', object('x', id + 1),
+    'empty', object(),
+    'null_attribute', CAST(NULL AS INT)), false, true, false, false
+
+
+-- !query
+SELECT object_return_invocation(1, 'value') AS result, 7 AS sibling
+-- !query analysis
+Project [object_return_invocation(id#x, label#x) AS result#x, 7 AS sibling#x]
++- Project [cast(1 as int) AS id#x, cast(value as string) AS label#x]
+   +- OneRowRelation
+
+
+-- !query
+SELECT typeof(object_return_invocation(1, 'value')),
+  object_return_invocation(1, 'value').a,
+  object_return_invocation(1, 'value').label,
+  typeof(object_return_invocation(1, 'value').nested),
+  object_return_invocation(1, 'value').nested.x,
+  typeof(object_return_invocation(1, 'value').empty),
+  object_return_invocation(1, 'value').empty IS NULL,
+  object_return_invocation(1, 'value').null_attribute IS NULL
+-- !query analysis
+Project [typeof(object_return_invocation(id#x, label#x)) AS typeof(object_return_invocation(1, value))#x, object_return_invocation(id#x, label#x).a AS object_return_invocation(1, value).a#xL, object_return_invocation(id#x, label#x).label AS object_return_invocation(1, value).label#x, typeof(object_return_invocation(id#x, label#x).nested) AS typeof(object_return_invocation(1, value).nested)#x, object_return_invocation(id#x, label#x).nested.x AS object_return_invocation(1, value).nested.x#x, typeof(object_return_invocation(id#x, label#x).empty) AS typeof(object_return_invocation(1, value).empty)#x, isnull(object_return_invocation(id#x, label#x).empty) AS (object_return_invocation(1, value).empty IS NULL)#x, isnull(object_return_invocation(id#x, label#x).null_attribute) AS (object_return_invocation(1, value).null_attribute IS NULL)#x]
++- Project [cast(1 as int) AS id#x, cast(value as string) AS label#x, cast(1 as int) AS id#x, cast(value as string) AS label#x, cast(1 as int) AS id#x, cast(value as string) AS label#x, cast(1 as int) AS id#x, cast(value as string) AS label#x, cast(1 as int) AS id#x, cast(value as string) AS label#x, cast(1 as int) AS id#x, cast(value as string) AS label#x, cast(1 as int) AS id#x, cast(value as string) AS label#x, cast(1 as int) AS id#x, cast(value as string) AS label#x]
+   +- OneRowRelation
+
+
+-- !query
+DROP TEMPORARY FUNCTION object_return_invocation
+-- !query analysis
+DropFunctionCommand object_return_invocation, false, true
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_null()
+  RETURNS OBJECT<a INT> RETURN CAST(NULL AS OBJECT<a INT>)
+-- !query analysis
+CreateSQLFunctionCommand object_return_null, OBJECT<a INT>, CAST(NULL AS OBJECT<a INT>), false, true, false, false
+
+
+-- !query
+SELECT typeof(result), result IS NULL
+FROM (SELECT object_return_null() AS result)
+-- !query analysis
+Project [typeof(result#x) AS typeof(result)#x, isnull(result#x) AS (result IS NULL)#x]
++- SubqueryAlias __auto_generated_subquery_name
+   +- Project [object_return_null() AS result#x]
+      +- Project
+         +- OneRowRelation
+
+
+-- !query
+DROP TEMPORARY FUNCTION object_return_null
+-- !query analysis
+DropFunctionCommand object_return_null, false, true
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_replace()
+  RETURNS OBJECT<a INT> RETURN object('a', 1)
+-- !query analysis
+CreateSQLFunctionCommand object_return_replace, OBJECT<a INT>, object('a', 1), false, true, false, false
+
+
+-- !query
+SELECT typeof(result), result.a
+FROM (SELECT IF(true, object_return_replace(), object('a', 2)) AS result)
+-- !query analysis
+Project [typeof(result#x) AS typeof(result)#x, result#x.a AS a#x]
++- SubqueryAlias __auto_generated_subquery_name
+   +- Project [if (true) object_return_replace() else cast(object(a, 2) as object<a:int>) AS result#x]
+      +- Project
+         +- OneRowRelation
+
+
+-- !query
+CREATE OR REPLACE TEMPORARY FUNCTION object_return_replace()
+  RETURNS OBJECT<b STRING> RETURN object('b', 'replaced')
+-- !query analysis
+CreateSQLFunctionCommand object_return_replace, OBJECT<b STRING>, object('b', 'replaced'), false, true, false, true
+
+
+-- !query
+SELECT typeof(object_return_replace()), object_return_replace().b
+-- !query analysis
+Project [typeof(object_return_replace()) AS typeof(object_return_replace())#x, object_return_replace().b AS object_return_replace().b#x]
++- Project
+   +- OneRowRelation
+
+
+-- !query
+DROP TEMPORARY FUNCTION object_return_replace
+-- !query analysis
+DropFunctionCommand object_return_replace, false, true
+
+
+-- !query
+SELECT object_return_replace()
+-- !query analysis
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "UNRESOLVED_ROUTINE",
+  "sqlState" : "42883",
+  "messageParameters" : {
+    "routineName" : "`object_return_replace`",
+    "searchPath" : "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`]"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 8,
+    "stopIndex" : 30,
+    "fragment" : "object_return_replace()"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(false))
+
+
+-- !query
+CREATE TEMPORARY FUNCTION object_return_disabled()
+  RETURNS OBJECT<a INT> RETURN object('a', 1)
+-- !query analysis
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+CREATE TEMPORARY FUNCTION scalar_return_enabled(x INT)
+  RETURNS INT RETURN x + 1
+-- !query analysis
+CreateSQLFunctionCommand scalar_return_enabled, x INT, INT, x + 1, false, true, false, false
+
+
+-- !query
+SELECT scalar_return_enabled(1)
+-- !query analysis
+Project [scalar_return_enabled(x#x) AS scalar_return_enabled(1)#x]
++- Project [cast(1 as int) AS x#x]
+   +- OneRowRelation
+
+
+-- !query
+DROP TEMPORARY FUNCTION scalar_return_enabled
+-- !query analysis
+DropFunctionCommand scalar_return_enabled, false, true
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(true))
 
 
 -- !query

@@ -985,6 +985,7 @@ SELECT TRY_CAST(object('A', 'bad', 'b', '2') AS OBJECT<B INT, a INT>);
 SELECT CAST(object('A', '1') AS OBJECT<a INT, b INT> ADD FIELDS);
 
 -- Declared function returns use name-checked positional OBJECT assignment.
+SET spark.sql.objectType.enabled=true;
 SET spark.sql.caseSensitive=false;
 CREATE TEMPORARY FUNCTION object_return_exact()
   RETURNS OBJECT<a INT> RETURN object('A', 1);
@@ -995,6 +996,55 @@ CREATE TEMPORARY FUNCTION object_return_widen()
   RETURNS OBJECT<a BIGINT> RETURN object('A', 1);
 SELECT object_return_widen();
 DROP TEMPORARY FUNCTION object_return_widen;
+
+-- Invocation preserves the declared type, values, aliases, nested/empty/NULL OBJECTs, scalar
+-- parameters and siblings, and accepted child widening.
+CREATE TEMPORARY FUNCTION object_return_invocation(id INT, label STRING)
+  RETURNS OBJECT<a BIGINT, label STRING, nested OBJECT<x INT>, empty OBJECT<>,
+    null_attribute INT>
+  RETURN object(
+    'A', id,
+    'label', label,
+    'nested', object('x', id + 1),
+    'empty', object(),
+    'null_attribute', CAST(NULL AS INT));
+SELECT object_return_invocation(1, 'value') AS result, 7 AS sibling;
+SELECT typeof(object_return_invocation(1, 'value')),
+  object_return_invocation(1, 'value').a,
+  object_return_invocation(1, 'value').label,
+  typeof(object_return_invocation(1, 'value').nested),
+  object_return_invocation(1, 'value').nested.x,
+  typeof(object_return_invocation(1, 'value').empty),
+  object_return_invocation(1, 'value').empty IS NULL,
+  object_return_invocation(1, 'value').null_attribute IS NULL;
+DROP TEMPORARY FUNCTION object_return_invocation;
+
+CREATE TEMPORARY FUNCTION object_return_null()
+  RETURNS OBJECT<a INT> RETURN CAST(NULL AS OBJECT<a INT>);
+SELECT typeof(result), result IS NULL
+FROM (SELECT object_return_null() AS result);
+DROP TEMPORARY FUNCTION object_return_null;
+
+-- Returned OBJECTs compose with conditionals, and replacement/drop keep their normal lifecycle.
+CREATE TEMPORARY FUNCTION object_return_replace()
+  RETURNS OBJECT<a INT> RETURN object('a', 1);
+SELECT typeof(result), result.a
+FROM (SELECT IF(true, object_return_replace(), object('a', 2)) AS result);
+CREATE OR REPLACE TEMPORARY FUNCTION object_return_replace()
+  RETURNS OBJECT<b STRING> RETURN object('b', 'replaced');
+SELECT typeof(object_return_replace()), object_return_replace().b;
+DROP TEMPORARY FUNCTION object_return_replace;
+SELECT object_return_replace();
+
+-- OBJECT-returning function creation stays gated without affecting ordinary scalar functions.
+SET spark.sql.objectType.enabled=false;
+CREATE TEMPORARY FUNCTION object_return_disabled()
+  RETURNS OBJECT<a INT> RETURN object('a', 1);
+CREATE TEMPORARY FUNCTION scalar_return_enabled(x INT)
+  RETURNS INT RETURN x + 1;
+SELECT scalar_return_enabled(1);
+DROP TEMPORARY FUNCTION scalar_return_enabled;
+SET spark.sql.objectType.enabled=true;
 
 -- ASSERT ERROR: reordered, renamed, degree-mismatched, incompatible, nullable, and STRUCT/OBJECT
 -- return assignments are rejected.
