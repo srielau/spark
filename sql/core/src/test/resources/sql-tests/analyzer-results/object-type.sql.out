@@ -166,6 +166,269 @@ SetCommand (spark.sql.caseSensitive,Some(false))
 
 
 -- !query
+WITH direct AS (
+  SELECT object('B', CAST(NULL AS STRING), 'nested', object('x', 1)) AS o, 7 AS scalar
+)
+SELECT typeof(o), o.B IS NULL, typeof(o.nested), o.nested.x, scalar FROM direct
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias direct
+:     +- Project [object(B, cast(null as string), nested, object(x, 1)) AS o#x, 7 AS scalar#x]
+:        +- OneRowRelation
++- Project [typeof(o#x) AS typeof(o)#x, isnull(o#x.B) AS (o.B IS NULL)#x, typeof(o#x.nested) AS typeof(o.nested)#x, o#x.nested.x AS x#x, scalar#x]
+   +- SubqueryAlias direct
+      +- CTERelationRef xxxx, true, [o#x, scalar#x], false, false, 1
+
+
+-- !query
+WITH aliased(renamed, scalar_alias) AS (
+  SELECT CAST(object('b', 'x', 'A', 1) AS OBJECT<A INT, b STRING>), 9
+)
+SELECT typeof(renamed) AS object_type, renamed.A AS upper_a,
+  renamed.b AS lower_b, scalar_alias AS n
+FROM aliased
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias aliased
+:     +- Project [CAST(object(b, x, A, 1) AS OBJECT<A: INT, b: STRING>)#x AS renamed#x, 9#x AS scalar_alias#x]
+:        +- Project [cast(object(b, x, A, 1) as object<A:int,b:string>) AS CAST(object(b, x, A, 1) AS OBJECT<A: INT, b: STRING>)#x, 9 AS 9#x]
+:           +- OneRowRelation
++- Project [typeof(renamed#x) AS object_type#x, renamed#x.A AS upper_a#x, renamed#x.b AS lower_b#x, scalar_alias#x AS n#x]
+   +- SubqueryAlias aliased
+      +- CTERelationRef xxxx, true, [renamed#x, scalar_alias#x], false, false, 1
+
+
+-- !query
+WITH first AS (
+  SELECT object('outer', object('x', 1), 'empty', object()) AS o, 'scalar' AS s
+),
+second(second_o, second_s) AS (SELECT o, s FROM first),
+third AS (SELECT second_o AS o, second_s AS s FROM second)
+SELECT * FROM third
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias first
+:     +- Project [object(outer, object(x, 1), empty, object()) AS o#x, scalar AS s#x]
+:        +- OneRowRelation
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias second
+:     +- Project [o#x AS second_o#x, s#x AS second_s#x]
+:        +- Project [o#x, s#x]
+:           +- SubqueryAlias first
+:              +- CTERelationRef xxxx, true, [o#x, s#x], false, false, 1
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias third
+:     +- Project [second_o#x AS o#x, second_s#x AS s#x]
+:        +- SubqueryAlias second
+:           +- CTERelationRef xxxx, true, [second_o#x, second_s#x], false, false, 1
++- Project [o#x, s#x]
+   +- SubqueryAlias third
+      +- CTERelationRef xxxx, true, [o#x, s#x], false, false, 1
+
+
+-- !query
+WITH shared AS (
+  SELECT object('a', id) AS o, id FROM VALUES (1), (2) AS source(id)
+)
+SELECT l.o.a AS left_a, r.o.a AS right_a
+FROM shared l JOIN shared r ON l.id = r.id
+ORDER BY left_a
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias shared
+:     +- Project [object(a, id#x) AS o#x, id#x]
+:        +- SubqueryAlias source
+:           +- LocalRelation [id#x]
++- Sort [left_a#x ASC NULLS FIRST], true
+   +- Project [o#x.a AS left_a#x, o#x.a AS right_a#x]
+      +- Join Inner, (id#x = id#x)
+         :- SubqueryAlias l
+         :  +- SubqueryAlias shared
+         :     +- CTERelationRef xxxx, true, [o#x, id#x], false, false, 2
+         +- SubqueryAlias r
+            +- SubqueryAlias shared
+               +- CTERelationRef xxxx, true, [o#x, id#x], false, false, 2
+
+
+-- !query
+WITH nulls AS (
+  SELECT object() AS empty,
+    CAST(NULL AS OBJECT<a INT>) AS typed_null,
+    object('a', CAST(NULL AS INT)) AS null_attribute,
+    IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS conditional
+)
+SELECT typeof(empty), empty IS NULL,
+  typeof(typed_null), typed_null IS NULL,
+  null_attribute IS NULL, null_attribute.a IS NULL,
+  typeof(conditional), conditional.a
+FROM nulls
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias nulls
+:     +- Project [object() AS empty#x, cast(null as object<a:int>) AS typed_null#x, object(a, cast(null as int)) AS null_attribute#x, if (true) cast(object(a, 1) as object<a:bigint>) else object(a, cast(2 as bigint)) AS conditional#x]
+:        +- OneRowRelation
++- Project [typeof(empty#x) AS typeof(empty)#x, isnull(empty#x) AS (empty IS NULL)#x, typeof(typed_null#x) AS typeof(typed_null)#x, isnull(typed_null#x) AS (typed_null IS NULL)#x, isnull(null_attribute#x) AS (null_attribute IS NULL)#x, isnull(null_attribute#x.a) AS (null_attribute.a IS NULL)#x, typeof(conditional#x) AS typeof(conditional)#x, conditional#x.a AS a#xL]
+   +- SubqueryAlias nulls
+      +- CTERelationRef xxxx, true, [empty#x, typed_null#x, null_attribute#x, conditional#x], false, false, 1
+
+
+-- !query
+WITH cast_source AS (SELECT object('b', '2', 'a', '1') AS o)
+SELECT CAST(o AS OBJECT<a INT, b INT>).a, CAST(o AS OBJECT<a INT, b INT>).b
+FROM cast_source
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias cast_source
+:     +- Project [object(b, 2, a, 1) AS o#x]
+:        +- OneRowRelation
++- Project [cast(o#x as object<a:int,b:int>).a AS CAST(o AS OBJECT<a: INT, b: INT>).a#x, cast(o#x as object<a:int,b:int>).b AS CAST(o AS OBJECT<a: INT, b: INT>).b#x]
+   +- SubqueryAlias cast_source
+      +- CTERelationRef xxxx, true, [o#x], false, false, 1
+
+
+-- !query
+WITH invalid_access AS (SELECT object('a', 1) AS o)
+SELECT o.missing FROM invalid_access
+-- !query analysis
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`missing`",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 60,
+    "stopIndex" : 68,
+    "fragment" : "o.missing"
+  } ]
+}
+
+
+-- !query
+WITH invalid_cast AS (SELECT object('a', 1) AS o)
+SELECT CAST(o AS OBJECT<x INT>) FROM invalid_cast
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(o AS OBJECT<x: INT>)\"",
+    "srcType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<x: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 58,
+    "stopIndex" : 81,
+    "fragment" : "CAST(o AS OBJECT<x INT>)"
+  } ]
+}
+
+
+-- !query
+WITH wrong_degree(a, b) AS (SELECT object('a', 1))
+SELECT * FROM wrong_degree
+-- !query analysis
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "ASSIGNMENT_ARITY_MISMATCH",
+  "sqlState" : "42802",
+  "messageParameters" : {
+    "numExpr" : "2",
+    "numTarget" : "1"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 6,
+    "stopIndex" : 50,
+    "fragment" : "wrong_degree(a, b) AS (SELECT object('a', 1))"
+  } ]
+}
+
+
+-- !query
+WITH shadowed AS (SELECT object('a', 1) AS o),
+resolved AS (
+  WITH shadowed AS (SELECT object('a', 2) AS o)
+  SELECT o FROM shadowed
+)
+SELECT o.a FROM resolved
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias shadowed
+:     +- Project [object(a, 1) AS o#x]
+:        +- OneRowRelation
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias shadowed
+:     +- Project [object(a, 2) AS o#x]
+:        +- OneRowRelation
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias resolved
+:     +- Project [o#x]
+:        +- SubqueryAlias shadowed
+:           +- CTERelationRef xxxx, true, [o#x], false, false, 1
++- Project [o#x.a AS a#x]
+   +- SubqueryAlias resolved
+      +- CTERelationRef xxxx, true, [o#x], false, false, 1
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(false))
+
+
+-- !query
+WITH disabled AS (SELECT object('a', 1) AS o)
+SELECT * FROM disabled
+-- !query analysis
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+WITH scalar AS (SELECT 1 AS value)
+SELECT * FROM scalar
+-- !query analysis
+WithCTE
+:- CTERelationDef xxxx, false
+:  +- SubqueryAlias scalar
+:     +- Project [1 AS value#x]
+:        +- OneRowRelation
++- Project [value#x]
+   +- SubqueryAlias scalar
+      +- CTERelationRef xxxx, true, [value#x], false, false, 1
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(true))
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
   DEFAULT object('a', 1, 'nested', object('x', 2))
 -- !query analysis

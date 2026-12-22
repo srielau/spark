@@ -25,12 +25,43 @@ import org.apache.spark.sql.execution.adaptive._
 import org.apache.spark.sql.execution.exchange.ReusedExchangeExec
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.test.SharedSparkSession
+import org.apache.spark.sql.types.{LongType, SqlObjectType, StringType, StructField}
 
 abstract class CTEInlineSuiteBase
   extends SharedSparkSession
   with AdaptiveSparkPlanHelper {
 
   import testImplicits._
+
+  test("SPARK-62182: CTE output preserves OBJECT type and values") {
+    withSQLConf(
+      SQLConf.OBJECT_TYPE_ENABLED.key -> "true",
+      SQLConf.ANSI_ENABLED.key -> "true") {
+      val df = sql(
+        """WITH source AS (
+          |  SELECT CAST(
+          |    object('nested', object('x', CAST(1 AS BIGINT)), 'B', CAST(NULL AS STRING))
+          |    AS OBJECT<
+          |      B STRING COMMENT 'nullable field',
+          |      nested OBJECT<x BIGINT NOT NULL COMMENT 'nested field'> NOT NULL>) AS original
+          |),
+          |renamed(renamed_object) AS (SELECT original FROM source)
+          |SELECT l.renamed_object AS first, r.renamed_object AS second
+          |FROM renamed l CROSS JOIN renamed r
+          |""".stripMargin)
+
+      val objectType = SqlObjectType(Array(
+        StructField("B", StringType).withComment("nullable field"),
+        StructField(
+          "nested",
+          SqlObjectType(Array(
+            StructField("x", LongType, nullable = false).withComment("nested field"))),
+          nullable = false)))
+      assert(df.schema.map(_.dataType) === Seq(objectType, objectType))
+      assert(df.schema.forall(!_.nullable))
+      checkAnswer(df, Row(Row(null, Row(1L)), Row(null, Row(1L))))
+    }
+  }
 
   test("SPARK-36447: non-deterministic CTE dedup") {
     withTempView("t") {

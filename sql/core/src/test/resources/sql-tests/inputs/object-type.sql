@@ -37,6 +37,81 @@ SELECT typeof(CAST(NULL AS STRUCT<A INT, a INT, `` INT>));
 SET spark.sql.objectType.enabled=true;
 SET spark.sql.caseSensitive=false;
 
+-- CTEs preserve OBJECT identity through projection, field access, aliases, and scalar siblings.
+WITH direct AS (
+  SELECT object('B', CAST(NULL AS STRING), 'nested', object('x', 1)) AS o, 7 AS scalar
+)
+SELECT typeof(o), o.B IS NULL, typeof(o.nested), o.nested.x, scalar FROM direct;
+
+WITH aliased(renamed, scalar_alias) AS (
+  SELECT CAST(object('b', 'x', 'A', 1) AS OBJECT<A INT, b STRING>), 9
+)
+SELECT typeof(renamed) AS object_type, renamed.A AS upper_a,
+  renamed.b AS lower_b, scalar_alias AS n
+FROM aliased;
+
+-- Nested CTEs, CTEs defined from CTEs, and star expansion keep the same OBJECT output.
+WITH first AS (
+  SELECT object('outer', object('x', 1), 'empty', object()) AS o, 'scalar' AS s
+),
+second(second_o, second_s) AS (SELECT o, s FROM first),
+third AS (SELECT second_o AS o, second_s AS s FROM second)
+SELECT * FROM third;
+
+-- Repeated references keep OBJECT values stable through CTE de-duplication and inlining.
+WITH shared AS (
+  SELECT object('a', id) AS o, id FROM VALUES (1), (2) AS source(id)
+)
+SELECT l.o.a AS left_a, r.o.a AS right_a
+FROM shared l JOIN shared r ON l.id = r.id
+ORDER BY left_a;
+
+-- Empty, typed NULL, NULL-containing, and conditional OBJECT values survive the CTE boundary.
+WITH nulls AS (
+  SELECT object() AS empty,
+    CAST(NULL AS OBJECT<a INT>) AS typed_null,
+    object('a', CAST(NULL AS INT)) AS null_attribute,
+    IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS conditional
+)
+SELECT typeof(empty), empty IS NULL,
+  typeof(typed_null), typed_null IS NULL,
+  null_attribute IS NULL, null_attribute.a IS NULL,
+  typeof(conditional), conditional.a
+FROM nulls;
+
+-- Accepted by-name casts and field access remain available after the CTE boundary.
+WITH cast_source AS (SELECT object('b', '2', 'a', '1') AS o)
+SELECT CAST(o AS OBJECT<a INT, b INT>).a, CAST(o AS OBJECT<a INT, b INT>).b
+FROM cast_source;
+
+-- Invalid OBJECT operations retain their existing structured analysis errors after a CTE.
+WITH invalid_access AS (SELECT object('a', 1) AS o)
+SELECT o.missing FROM invalid_access;
+
+WITH invalid_cast AS (SELECT object('a', 1) AS o)
+SELECT CAST(o AS OBJECT<x INT>) FROM invalid_cast;
+
+-- Existing CTE column-count and nested-scope shadowing behavior remains unchanged.
+WITH wrong_degree(a, b) AS (SELECT object('a', 1))
+SELECT * FROM wrong_degree;
+
+WITH shadowed AS (SELECT object('a', 1) AS o),
+resolved AS (
+  WITH shadowed AS (SELECT object('a', 2) AS o)
+  SELECT o FROM shadowed
+)
+SELECT o.a FROM resolved;
+
+-- OBJECT creation stays feature-gated without affecting scalar CTEs.
+SET spark.sql.objectType.enabled=false;
+WITH disabled AS (SELECT object('a', 1) AS o)
+SELECT * FROM disabled;
+
+WITH scalar AS (SELECT 1 AS value)
+SELECT * FROM scalar;
+
+SET spark.sql.objectType.enabled=true;
+
 -- Session variables preserve OBJECT identity across declaration, assignment, and readback.
 DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
   DEFAULT object('a', 1, 'nested', object('x', 2));

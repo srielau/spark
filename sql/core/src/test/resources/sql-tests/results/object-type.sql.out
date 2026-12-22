@@ -194,6 +194,214 @@ spark.sql.caseSensitive	false
 
 
 -- !query
+WITH direct AS (
+  SELECT object('B', CAST(NULL AS STRING), 'nested', object('x', 1)) AS o, 7 AS scalar
+)
+SELECT typeof(o), o.B IS NULL, typeof(o.nested), o.nested.x, scalar FROM direct
+-- !query schema
+struct<typeof(o):string,(o.B IS NULL):boolean,typeof(o.nested):string,x:int,scalar:int>
+-- !query output
+object<B:string,nested:object<x:int>>	true	object<x:int>	1	7
+
+
+-- !query
+WITH aliased(renamed, scalar_alias) AS (
+  SELECT CAST(object('b', 'x', 'A', 1) AS OBJECT<A INT, b STRING>), 9
+)
+SELECT typeof(renamed) AS object_type, renamed.A AS upper_a,
+  renamed.b AS lower_b, scalar_alias AS n
+FROM aliased
+-- !query schema
+struct<object_type:string,upper_a:int,lower_b:string,n:int>
+-- !query output
+object<A:int,b:string>	1	x	9
+
+
+-- !query
+WITH first AS (
+  SELECT object('outer', object('x', 1), 'empty', object()) AS o, 'scalar' AS s
+),
+second(second_o, second_s) AS (SELECT o, s FROM first),
+third AS (SELECT second_o AS o, second_s AS s FROM second)
+SELECT * FROM third
+-- !query schema
+struct<o:object<outer:object<x:int>,empty:object<>>,s:string>
+-- !query output
+{"outer":{"x":1},"empty":{}}	scalar
+
+
+-- !query
+WITH shared AS (
+  SELECT object('a', id) AS o, id FROM VALUES (1), (2) AS source(id)
+)
+SELECT l.o.a AS left_a, r.o.a AS right_a
+FROM shared l JOIN shared r ON l.id = r.id
+ORDER BY left_a
+-- !query schema
+struct<left_a:int,right_a:int>
+-- !query output
+1	1
+2	2
+
+
+-- !query
+WITH nulls AS (
+  SELECT object() AS empty,
+    CAST(NULL AS OBJECT<a INT>) AS typed_null,
+    object('a', CAST(NULL AS INT)) AS null_attribute,
+    IF(true, object('a', 1), object('a', CAST(2 AS BIGINT))) AS conditional
+)
+SELECT typeof(empty), empty IS NULL,
+  typeof(typed_null), typed_null IS NULL,
+  null_attribute IS NULL, null_attribute.a IS NULL,
+  typeof(conditional), conditional.a
+FROM nulls
+-- !query schema
+struct<typeof(empty):string,(empty IS NULL):boolean,typeof(typed_null):string,(typed_null IS NULL):boolean,(null_attribute IS NULL):boolean,(null_attribute.a IS NULL):boolean,typeof(conditional):string,a:bigint>
+-- !query output
+object<>	false	object<a:int>	true	false	true	object<a:bigint>	1
+
+
+-- !query
+WITH cast_source AS (SELECT object('b', '2', 'a', '1') AS o)
+SELECT CAST(o AS OBJECT<a INT, b INT>).a, CAST(o AS OBJECT<a INT, b INT>).b
+FROM cast_source
+-- !query schema
+struct<CAST(o AS OBJECT<a: INT, b: INT>).a:int,CAST(o AS OBJECT<a: INT, b: INT>).b:int>
+-- !query output
+1	2
+
+
+-- !query
+WITH invalid_access AS (SELECT object('a', 1) AS o)
+SELECT o.missing FROM invalid_access
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "FIELD_NOT_FOUND",
+  "sqlState" : "42704",
+  "messageParameters" : {
+    "fieldName" : "`missing`",
+    "fields" : "`a`"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 60,
+    "stopIndex" : 68,
+    "fragment" : "o.missing"
+  } ]
+}
+
+
+-- !query
+WITH invalid_cast AS (SELECT object('a', 1) AS o)
+SELECT CAST(o AS OBJECT<x INT>) FROM invalid_cast
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"CAST(o AS OBJECT<x: INT>)\"",
+    "srcType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<x: INT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 58,
+    "stopIndex" : 81,
+    "fragment" : "CAST(o AS OBJECT<x INT>)"
+  } ]
+}
+
+
+-- !query
+WITH wrong_degree(a, b) AS (SELECT object('a', 1))
+SELECT * FROM wrong_degree
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.AnalysisException
+{
+  "errorClass" : "ASSIGNMENT_ARITY_MISMATCH",
+  "sqlState" : "42802",
+  "messageParameters" : {
+    "numExpr" : "2",
+    "numTarget" : "1"
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 6,
+    "stopIndex" : 50,
+    "fragment" : "wrong_degree(a, b) AS (SELECT object('a', 1))"
+  } ]
+}
+
+
+-- !query
+WITH shadowed AS (SELECT object('a', 1) AS o),
+resolved AS (
+  WITH shadowed AS (SELECT object('a', 2) AS o)
+  SELECT o FROM shadowed
+)
+SELECT o.a FROM resolved
+-- !query schema
+struct<a:int>
+-- !query output
+2
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	false
+
+
+-- !query
+WITH disabled AS (SELECT object('a', 1) AS o)
+SELECT * FROM disabled
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+WITH scalar AS (SELECT 1 AS value)
+SELECT * FROM scalar
+-- !query schema
+struct<value:int>
+-- !query output
+1
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
 DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
   DEFAULT object('a', 1, 'nested', object('x', 2))
 -- !query schema
