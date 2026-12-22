@@ -37,7 +37,16 @@ import org.apache.spark.sql.errors.QueryCompilationErrors
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.internal.SQLConf.StoreAssignmentPolicy
 import org.apache.spark.sql.internal.connector.SchemaAlignmentConfig.AnsiStoreAssignmentCastCheck
-import org.apache.spark.sql.types.{ArrayType, DataType, DecimalType, IntegralType, MapType, StructType, UserDefinedType}
+import org.apache.spark.sql.types.{
+  ArrayType,
+  DataType,
+  DecimalType,
+  IntegralType,
+  MapType,
+  NullType,
+  StructType,
+  UserDefinedType
+}
 
 object TableOutputResolver extends SQLConfHelper with Logging {
 
@@ -96,6 +105,9 @@ object TableOutputResolver extends SQLConfHelper with Logging {
             expectedVariable.dataType,
             Option(conf.sessionLocalTimeZone),
             ansiEnabled = true)
+          if (inputColumn.dataType != NullType) {
+            cast.setTagValue(Cast.OBJECT_ASSIGNMENT, ())
+          }
           newAlias(cast, expectedVariable.identifier.name)
         }
       }

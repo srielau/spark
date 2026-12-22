@@ -166,6 +166,512 @@ SetCommand (spark.sql.caseSensitive,Some(false))
 
 
 -- !query
+DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
+  DEFAULT object('a', 1, 'nested', object('x', 2))
+-- !query analysis
+CreateVariable default(cast(object(a, 1, nested, object(x, 2)) as object<a:bigint,nested:object<x:bigint>>), sql='object('a', 1, 'nested', object('x', 2))'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_explicit
+
+
+-- !query
+SELECT typeof(object_explicit), session.object_explicit.a,
+  typeof(system.session.object_explicit.nested), object_explicit.nested.x
+-- !query analysis
+Project [typeof(variablereference(system.session.object_explicit=[1,[2]])) AS typeof(variablereference(system.session.object_explicit=[1,[2]]))#x, variablereference(system.session.object_explicit=[1,[2]]).a AS a#xL, typeof(variablereference(system.session.object_explicit=[1,[2]]).nested) AS typeof(variablereference(system.session.object_explicit=[1,[2]]).nested)#x, variablereference(system.session.object_explicit=[1,[2]]).nested.x AS x#xL]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_typed_null OBJECT<a BIGINT>
+-- !query analysis
+CreateVariable default(null, sql='null'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_typed_null
+
+
+-- !query
+SELECT typeof(object_typed_null), object_typed_null IS NULL
+-- !query analysis
+Project [typeof(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS typeof(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>)))#x, isnull(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS (variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL)#x]
++- OneRowRelation
+
+
+-- !query
+SET VARIABLE object_typed_null = object('a', 1)
+-- !query analysis
+SetVariable [variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>))]
++- Project [cast(object_typed_null#x as object<a:bigint>) AS object_typed_null#x]
+   +- Project [object(a, 1) AS object_typed_null#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT typeof(object_typed_null), object_typed_null.a
+-- !query analysis
+Project [typeof(variablereference(system.session.object_typed_null=[0,1])) AS typeof(variablereference(system.session.object_typed_null=[0,1]))#x, variablereference(system.session.object_typed_null=[0,1]).a AS a#xL]
++- OneRowRelation
+
+
+-- !query
+SET VARIABLE object_typed_null = NULL
+-- !query analysis
+SetVariable [variablereference(system.session.object_typed_null=[0,1])]
++- Project [cast(object_typed_null#x as object<a:bigint>) AS object_typed_null#x]
+   +- Project [null AS object_typed_null#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT typeof(object_typed_null), object_typed_null IS NULL
+-- !query analysis
+Project [typeof(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS typeof(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>)))#x, isnull(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS (variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL)#x]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_default_null OBJECT<a BIGINT> DEFAULT NULL
+-- !query analysis
+CreateVariable default(cast(null as object<a:bigint>), sql='NULL'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_default_null
+
+
+-- !query
+SELECT typeof(object_default_null), object_default_null IS NULL
+-- !query analysis
+Project [typeof(variablereference(system.session.object_default_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS typeof(variablereference(system.session.object_default_null=CAST(NULL AS OBJECT<a: BIGINT>)))#x, isnull(variablereference(system.session.object_default_null=CAST(NULL AS OBJECT<a: BIGINT>))) AS (variablereference(system.session.object_default_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL)#x]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_inferred = object(
+  'outer', object('x', 1),
+  'empty', object(),
+  'nullable', object('x', CAST(NULL AS INT)))
+-- !query analysis
+CreateVariable default(object(outer, object(x, 1), empty, object(), nullable, object(x, cast(null as int))), sql='object(
+  'outer', object('x', 1),
+  'empty', object(),
+  'nullable', object('x', CAST(NULL AS INT)))'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_inferred
+
+
+-- !query
+SELECT typeof(object_inferred), typeof(object_inferred.outer),
+  typeof(object_inferred.empty), object_inferred.nullable IS NOT NULL,
+  object_inferred.nullable.x IS NULL
+-- !query analysis
+Project [typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]])) AS typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]]))#x, typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).outer) AS typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).outer)#x, typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).empty) AS typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).empty)#x, isnotnull(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).nullable) AS (variablereference(system.session.object_inferred=[[1],[empty row],[null]]).nullable IS NOT NULL)#x, isnull(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).nullable.x) AS (variablereference(system.session.object_inferred=[[1],[empty row],[null]]).nullable.x IS NULL)#x]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_conditional OBJECT<a BIGINT>
+-- !query analysis
+CreateVariable default(null, sql='null'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_conditional
+
+
+-- !query
+SET VAR object_conditional =
+  IF(true, object('a', 1), object('a', CAST(2 AS BIGINT)))
+-- !query analysis
+SetVariable [variablereference(system.session.object_conditional=CAST(NULL AS OBJECT<a: BIGINT>))]
++- Project [cast(object_conditional#x as object<a:bigint>) AS object_conditional#x]
+   +- Project [if (true) cast(object(a, 1) as object<a:bigint>) else object(a, cast(2 as bigint)) AS object_conditional#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT typeof(object_conditional), object_conditional.a
+-- !query analysis
+Project [typeof(variablereference(system.session.object_conditional=[0,1])) AS typeof(variablereference(system.session.object_conditional=[0,1]))#x, variablereference(system.session.object_conditional=[0,1]).a AS a#xL]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_empty OBJECT<> DEFAULT object()
+-- !query analysis
+CreateVariable default(cast(object() as object<>), sql='object()'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_empty
+
+
+-- !query
+SELECT typeof(object_empty), object_empty IS NULL
+-- !query analysis
+Project [typeof(variablereference(system.session.object_empty=[empty row])) AS typeof(variablereference(system.session.object_empty=[empty row]))#x, isnull(variablereference(system.session.object_empty=[empty row])) AS (variablereference(system.session.object_empty=[empty row]) IS NULL)#x]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_multi_a OBJECT<a BIGINT> DEFAULT object('a', 0)
+-- !query analysis
+CreateVariable default(cast(object(a, 0) as object<a:bigint>), sql='object('a', 0)'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_multi_a
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_multi_b OBJECT<b STRING> DEFAULT object('b', 'old')
+-- !query analysis
+CreateVariable default(cast(object(b, old) as object<b:string>), sql='object('b', 'old')'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_multi_b
+
+
+-- !query
+SET VARIABLE object_multi_a = object('a', 1), object_multi_b = object('b', 'new')
+-- !query analysis
+SetVariable [variablereference(system.session.object_multi_a=[0]), variablereference(system.session.object_multi_b=[old])]
++- Project [cast(object_multi_a#x as object<a:bigint>) AS object_multi_a#x, cast(object_multi_b#x as object<b:string>) AS object_multi_b#x]
+   +- Project [object(a, 1) AS object_multi_a#x, object(b, new) AS object_multi_b#x]
+      +- OneRowRelation
+
+
+-- !query
+SELECT object_multi_a.a, object_multi_b.b
+-- !query analysis
+Project [variablereference(system.session.object_multi_a=[0,1]).a AS a#xL, variablereference(system.session.object_multi_b=[0,1000000003,77656e]).b AS b#x]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_replace OBJECT<a INT> DEFAULT object('a', 1)
+-- !query analysis
+CreateVariable default(cast(object(a, 1) as object<a:int>), sql='object('a', 1)'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_replace
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_replace OBJECT<b STRING> DEFAULT object('b', 'x')
+-- !query analysis
+CreateVariable default(cast(object(b, x) as object<b:string>), sql='object('b', 'x')'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_replace
+
+
+-- !query
+SELECT typeof(object_replace), object_replace.b
+-- !query analysis
+Project [typeof(variablereference(system.session.object_replace=[x])) AS typeof(variablereference(system.session.object_replace=[x]))#x, variablereference(system.session.object_replace=[x]).b AS b#x]
++- OneRowRelation
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_target OBJECT<a BIGINT, b STRING>
+  DEFAULT object('a', 0, 'b', 'ok')
+-- !query analysis
+CreateVariable default(cast(object(a, 0, b, ok) as object<a:bigint,b:string>), sql='object('a', 0, 'b', 'ok')'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_target
+
+
+-- !query
+SET VARIABLE object_target = object('b', 'bad', 'a', 1)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"OBJECT<b: STRING NOT NULL, a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 55,
+    "fragment" : "SET VARIABLE object_target = object('b', 'bad', 'a', 1)"
+  } ]
+}
+
+
+-- !query
+SET VARIABLE object_target = object('renamed', 1, 'b', 'bad')
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"OBJECT<renamed: INT NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 61,
+    "fragment" : "SET VARIABLE object_target = object('renamed', 1, 'b', 'bad')"
+  } ]
+}
+
+
+-- !query
+SET VARIABLE object_target = object('a', array(1), 'b', 'bad')
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"OBJECT<a: ARRAY<INT> NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 62,
+    "fragment" : "SET VARIABLE object_target = object('a', array(1), 'b', 'bad')"
+  } ]
+}
+
+
+-- !query
+SET VARIABLE object_target = named_struct('a', 1, 'b', 'bad')
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"STRUCT<a: INT NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 61,
+    "fragment" : "SET VARIABLE object_target = named_struct('a', 1, 'b', 'bad')"
+  } ]
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE struct_target STRUCT<a: BIGINT> = named_struct('a', 0)
+-- !query analysis
+CreateVariable default(cast(named_struct(a, 0) as struct<a:bigint>), sql='named_struct('a', 0)'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.struct_target
+
+
+-- !query
+SET VARIABLE struct_target = object('a', 1)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"struct_target\"",
+    "srcType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "targetType" : "\"STRUCT<a: BIGINT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 43,
+    "fragment" : "SET VARIABLE struct_target = object('a', 1)"
+  } ]
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_default_reordered OBJECT<a BIGINT, b STRING>
+  DEFAULT object('b', 'bad', 'a', 1)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object(b, bad, a, 1)\"",
+    "srcType" : "\"OBJECT<b: STRING NOT NULL, a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 116,
+    "fragment" : "DECLARE OR REPLACE VARIABLE object_default_reordered OBJECT<a BIGINT, b STRING>\n  DEFAULT object('b', 'bad', 'a', 1)"
+  } ]
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_default_struct OBJECT<a BIGINT>
+  DEFAULT named_struct('a', 1)
+-- !query analysis
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"named_struct(a, 1)\"",
+    "srcType" : "\"STRUCT<a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 97,
+    "fragment" : "DECLARE OR REPLACE VARIABLE object_default_struct OBJECT<a BIGINT>\n  DEFAULT named_struct('a', 1)"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(false))
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_disabled OBJECT<a INT>
+-- !query analysis
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_disabled_default = object('a', 1)
+-- !query analysis
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE scalar_enabled INT DEFAULT 1
+-- !query analysis
+CreateVariable default(cast(1 as int), sql='1'), true
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.scalar_enabled
+
+
+-- !query
+SET VARIABLE scalar_enabled = 2
+-- !query analysis
+SetVariable [variablereference(system.session.scalar_enabled=1)]
++- Project [2 AS scalar_enabled#x]
+   +- OneRowRelation
+
+
+-- !query
+SELECT scalar_enabled
+-- !query analysis
+Project [variablereference(system.session.scalar_enabled=2) AS scalar_enabled#x]
++- OneRowRelation
+
+
+-- !query
+DROP TEMPORARY VARIABLE scalar_enabled
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.scalar_enabled
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query analysis
+SetCommand (spark.sql.objectType.enabled,Some(true))
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_explicit
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_explicit
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_typed_null
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_typed_null
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_default_null
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_default_null
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_inferred
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_inferred
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_conditional
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_conditional
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_empty
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_empty
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_multi_a
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_multi_a
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_multi_b
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_multi_b
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_replace
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_replace
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_target
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.object_target
+
+
+-- !query
+DROP TEMPORARY VARIABLE struct_target
+-- !query analysis
+DropVariable false
++- ResolvedIdentifier org.apache.spark.sql.catalyst.analysis.FakeSystemCatalog$@xxxxxxxx, session.struct_target
+
+
+-- !query
 SELECT CAST(object('a', 1, 'b', 'x') AS STRING)
 -- !query analysis
 Project [cast(object(a, 1, b, x) as string) AS CAST(object(a, 1, b, x) AS STRING)#x]

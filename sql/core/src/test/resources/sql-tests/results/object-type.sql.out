@@ -194,6 +194,563 @@ spark.sql.caseSensitive	false
 
 
 -- !query
+DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
+  DEFAULT object('a', 1, 'nested', object('x', 2))
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_explicit), session.object_explicit.a,
+  typeof(system.session.object_explicit.nested), object_explicit.nested.x
+-- !query schema
+struct<typeof(variablereference(system.session.object_explicit=[1,[2]])):string,a:bigint,typeof(variablereference(system.session.object_explicit=[1,[2]]).nested):string,x:bigint>
+-- !query output
+object<a:bigint,nested:object<x:bigint>>	1	object<x:bigint>	2
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_typed_null OBJECT<a BIGINT>
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_typed_null), object_typed_null IS NULL
+-- !query schema
+struct<typeof(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>))):string,(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL):boolean>
+-- !query output
+object<a:bigint>	true
+
+
+-- !query
+SET VARIABLE object_typed_null = object('a', 1)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_typed_null), object_typed_null.a
+-- !query schema
+struct<typeof(variablereference(system.session.object_typed_null=[0,1])):string,a:bigint>
+-- !query output
+object<a:bigint>	1
+
+
+-- !query
+SET VARIABLE object_typed_null = NULL
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_typed_null), object_typed_null IS NULL
+-- !query schema
+struct<typeof(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>))):string,(variablereference(system.session.object_typed_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL):boolean>
+-- !query output
+object<a:bigint>	true
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_default_null OBJECT<a BIGINT> DEFAULT NULL
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_default_null), object_default_null IS NULL
+-- !query schema
+struct<typeof(variablereference(system.session.object_default_null=CAST(NULL AS OBJECT<a: BIGINT>))):string,(variablereference(system.session.object_default_null=CAST(NULL AS OBJECT<a: BIGINT>)) IS NULL):boolean>
+-- !query output
+object<a:bigint>	true
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_inferred = object(
+  'outer', object('x', 1),
+  'empty', object(),
+  'nullable', object('x', CAST(NULL AS INT)))
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_inferred), typeof(object_inferred.outer),
+  typeof(object_inferred.empty), object_inferred.nullable IS NOT NULL,
+  object_inferred.nullable.x IS NULL
+-- !query schema
+struct<typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]])):string,typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).outer):string,typeof(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).empty):string,(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).nullable IS NOT NULL):boolean,(variablereference(system.session.object_inferred=[[1],[empty row],[null]]).nullable.x IS NULL):boolean>
+-- !query output
+object<outer:object<x:int>,empty:object<>,nullable:object<x:int>>	object<x:int>	object<>	true	true
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_conditional OBJECT<a BIGINT>
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET VAR object_conditional =
+  IF(true, object('a', 1), object('a', CAST(2 AS BIGINT)))
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_conditional), object_conditional.a
+-- !query schema
+struct<typeof(variablereference(system.session.object_conditional=[0,1])):string,a:bigint>
+-- !query output
+object<a:bigint>	1
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_empty OBJECT<> DEFAULT object()
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_empty), object_empty IS NULL
+-- !query schema
+struct<typeof(variablereference(system.session.object_empty=[empty row])):string,(variablereference(system.session.object_empty=[empty row]) IS NULL):boolean>
+-- !query output
+object<>	false
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_multi_a OBJECT<a BIGINT> DEFAULT object('a', 0)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_multi_b OBJECT<b STRING> DEFAULT object('b', 'old')
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET VARIABLE object_multi_a = object('a', 1), object_multi_b = object('b', 'new')
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT object_multi_a.a, object_multi_b.b
+-- !query schema
+struct<a:bigint,b:string>
+-- !query output
+1	new
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_replace OBJECT<a INT> DEFAULT object('a', 1)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_replace OBJECT<b STRING> DEFAULT object('b', 'x')
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT typeof(object_replace), object_replace.b
+-- !query schema
+struct<typeof(variablereference(system.session.object_replace=[x])):string,b:string>
+-- !query output
+object<b:string>	x
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_target OBJECT<a BIGINT, b STRING>
+  DEFAULT object('a', 0, 'b', 'ok')
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET VARIABLE object_target = object('b', 'bad', 'a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"OBJECT<b: STRING NOT NULL, a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 55,
+    "fragment" : "SET VARIABLE object_target = object('b', 'bad', 'a', 1)"
+  } ]
+}
+
+
+-- !query
+SET VARIABLE object_target = object('renamed', 1, 'b', 'bad')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"OBJECT<renamed: INT NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 61,
+    "fragment" : "SET VARIABLE object_target = object('renamed', 1, 'b', 'bad')"
+  } ]
+}
+
+
+-- !query
+SET VARIABLE object_target = object('a', array(1), 'b', 'bad')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"OBJECT<a: ARRAY<INT> NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 62,
+    "fragment" : "SET VARIABLE object_target = object('a', array(1), 'b', 'bad')"
+  } ]
+}
+
+
+-- !query
+SET VARIABLE object_target = named_struct('a', 1, 'b', 'bad')
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object_target\"",
+    "srcType" : "\"STRUCT<a: INT NOT NULL, b: STRING NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 61,
+    "fragment" : "SET VARIABLE object_target = named_struct('a', 1, 'b', 'bad')"
+  } ]
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE struct_target STRUCT<a: BIGINT> = named_struct('a', 0)
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET VARIABLE struct_target = object('a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"struct_target\"",
+    "srcType" : "\"OBJECT<a: INT NOT NULL>\"",
+    "targetType" : "\"STRUCT<a: BIGINT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 43,
+    "fragment" : "SET VARIABLE struct_target = object('a', 1)"
+  } ]
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_default_reordered OBJECT<a BIGINT, b STRING>
+  DEFAULT object('b', 'bad', 'a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"object(b, bad, a, 1)\"",
+    "srcType" : "\"OBJECT<b: STRING NOT NULL, a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT, b: STRING>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 116,
+    "fragment" : "DECLARE OR REPLACE VARIABLE object_default_reordered OBJECT<a BIGINT, b STRING>\n  DEFAULT object('b', 'bad', 'a', 1)"
+  } ]
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_default_struct OBJECT<a BIGINT>
+  DEFAULT named_struct('a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.sql.catalyst.ExtendedAnalysisException
+{
+  "errorClass" : "DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION",
+  "sqlState" : "42K09",
+  "messageParameters" : {
+    "sqlExpr" : "\"named_struct(a, 1)\"",
+    "srcType" : "\"STRUCT<a: INT NOT NULL>\"",
+    "targetType" : "\"OBJECT<a: BIGINT>\""
+  },
+  "queryContext" : [ {
+    "objectType" : "",
+    "objectName" : "",
+    "startIndex" : 1,
+    "stopIndex" : 97,
+    "fragment" : "DECLARE OR REPLACE VARIABLE object_default_struct OBJECT<a BIGINT>\n  DEFAULT named_struct('a', 1)"
+  } ]
+}
+
+
+-- !query
+SET spark.sql.objectType.enabled=false
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	false
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_disabled OBJECT<a INT>
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE object_disabled_default = object('a', 1)
+-- !query schema
+struct<>
+-- !query output
+org.apache.spark.SparkException
+{
+  "errorClass" : "FEATURE_NOT_ENABLED",
+  "sqlState" : "56038",
+  "messageParameters" : {
+    "configKey" : "spark.sql.objectType.enabled",
+    "configValue" : "true",
+    "featureName" : "OBJECT type"
+  }
+}
+
+
+-- !query
+DECLARE OR REPLACE VARIABLE scalar_enabled INT DEFAULT 1
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET VARIABLE scalar_enabled = 2
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SELECT scalar_enabled
+-- !query schema
+struct<scalar_enabled:int>
+-- !query output
+2
+
+
+-- !query
+DROP TEMPORARY VARIABLE scalar_enabled
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+SET spark.sql.objectType.enabled=true
+-- !query schema
+struct<key:string,value:string>
+-- !query output
+spark.sql.objectType.enabled	true
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_explicit
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_typed_null
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_default_null
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_inferred
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_conditional
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_empty
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_multi_a
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_multi_b
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_replace
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE object_target
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
+DROP TEMPORARY VARIABLE struct_target
+-- !query schema
+struct<>
+-- !query output
+
+
+
+-- !query
 SELECT CAST(object('a', 1, 'b', 'x') AS STRING)
 -- !query schema
 struct<CAST(object(a, 1, b, x) AS STRING):string>

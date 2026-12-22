@@ -37,6 +37,85 @@ SELECT typeof(CAST(NULL AS STRUCT<A INT, a INT, `` INT>));
 SET spark.sql.objectType.enabled=true;
 SET spark.sql.caseSensitive=false;
 
+-- Session variables preserve OBJECT identity across declaration, assignment, and readback.
+DECLARE OR REPLACE VARIABLE object_explicit OBJECT<a BIGINT, nested OBJECT<x BIGINT>>
+  DEFAULT object('a', 1, 'nested', object('x', 2));
+SELECT typeof(object_explicit), session.object_explicit.a,
+  typeof(system.session.object_explicit.nested), object_explicit.nested.x;
+
+DECLARE OR REPLACE VARIABLE object_typed_null OBJECT<a BIGINT>;
+SELECT typeof(object_typed_null), object_typed_null IS NULL;
+SET VARIABLE object_typed_null = object('a', 1);
+SELECT typeof(object_typed_null), object_typed_null.a;
+SET VARIABLE object_typed_null = NULL;
+SELECT typeof(object_typed_null), object_typed_null IS NULL;
+
+DECLARE OR REPLACE VARIABLE object_default_null OBJECT<a BIGINT> DEFAULT NULL;
+SELECT typeof(object_default_null), object_default_null IS NULL;
+
+DECLARE OR REPLACE VARIABLE object_inferred = object(
+  'outer', object('x', 1),
+  'empty', object(),
+  'nullable', object('x', CAST(NULL AS INT)));
+SELECT typeof(object_inferred), typeof(object_inferred.outer),
+  typeof(object_inferred.empty), object_inferred.nullable IS NOT NULL,
+  object_inferred.nullable.x IS NULL;
+
+DECLARE OR REPLACE VARIABLE object_conditional OBJECT<a BIGINT>;
+SET VAR object_conditional =
+  IF(true, object('a', 1), object('a', CAST(2 AS BIGINT)));
+SELECT typeof(object_conditional), object_conditional.a;
+
+DECLARE OR REPLACE VARIABLE object_empty OBJECT<> DEFAULT object();
+SELECT typeof(object_empty), object_empty IS NULL;
+
+DECLARE OR REPLACE VARIABLE object_multi_a OBJECT<a BIGINT> DEFAULT object('a', 0);
+DECLARE OR REPLACE VARIABLE object_multi_b OBJECT<b STRING> DEFAULT object('b', 'old');
+SET VARIABLE object_multi_a = object('a', 1), object_multi_b = object('b', 'new');
+SELECT object_multi_a.a, object_multi_b.b;
+
+DECLARE OR REPLACE VARIABLE object_replace OBJECT<a INT> DEFAULT object('a', 1);
+DECLARE OR REPLACE VARIABLE object_replace OBJECT<b STRING> DEFAULT object('b', 'x');
+SELECT typeof(object_replace), object_replace.b;
+
+-- OBJECT variable assignment is name-checked, positional, and kind-preserving.
+DECLARE OR REPLACE VARIABLE object_target OBJECT<a BIGINT, b STRING>
+  DEFAULT object('a', 0, 'b', 'ok');
+SET VARIABLE object_target = object('b', 'bad', 'a', 1);
+SET VARIABLE object_target = object('renamed', 1, 'b', 'bad');
+SET VARIABLE object_target = object('a', array(1), 'b', 'bad');
+SET VARIABLE object_target = named_struct('a', 1, 'b', 'bad');
+
+DECLARE OR REPLACE VARIABLE struct_target STRUCT<a: BIGINT> = named_struct('a', 0);
+SET VARIABLE struct_target = object('a', 1);
+
+DECLARE OR REPLACE VARIABLE object_default_reordered OBJECT<a BIGINT, b STRING>
+  DEFAULT object('b', 'bad', 'a', 1);
+DECLARE OR REPLACE VARIABLE object_default_struct OBJECT<a BIGINT>
+  DEFAULT named_struct('a', 1);
+
+-- OBJECT creation remains feature-gated without changing ordinary variables.
+SET spark.sql.objectType.enabled=false;
+DECLARE OR REPLACE VARIABLE object_disabled OBJECT<a INT>;
+DECLARE OR REPLACE VARIABLE object_disabled_default = object('a', 1);
+DECLARE OR REPLACE VARIABLE scalar_enabled INT DEFAULT 1;
+SET VARIABLE scalar_enabled = 2;
+SELECT scalar_enabled;
+DROP TEMPORARY VARIABLE scalar_enabled;
+SET spark.sql.objectType.enabled=true;
+
+DROP TEMPORARY VARIABLE object_explicit;
+DROP TEMPORARY VARIABLE object_typed_null;
+DROP TEMPORARY VARIABLE object_default_null;
+DROP TEMPORARY VARIABLE object_inferred;
+DROP TEMPORARY VARIABLE object_conditional;
+DROP TEMPORARY VARIABLE object_empty;
+DROP TEMPORARY VARIABLE object_multi_a;
+DROP TEMPORARY VARIABLE object_multi_b;
+DROP TEMPORARY VARIABLE object_replace;
+DROP TEMPORARY VARIABLE object_target;
+DROP TEMPORARY VARIABLE struct_target;
+
 -- OBJECT uses STRUCT rendering for STRING and STRUCT semantics for JSON text (SPARK-62174).
 SELECT CAST(object('a', 1, 'b', 'x') AS STRING);
 SELECT CAST(object('n', object('x', 1), 'v', CAST(NULL AS STRING)) AS STRING);
