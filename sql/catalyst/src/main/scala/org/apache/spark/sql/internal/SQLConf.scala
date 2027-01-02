@@ -1041,7 +1041,7 @@ object SQLConf {
       .version("4.5.0")
       .withBindingPolicy(ConfigBindingPolicy.SESSION)
       .booleanConf
-      .createWithDefault(false)
+      .createWithDefault(true)
 
   val UUID_TYPE_ENABLED =
     buildConf("spark.sql.uuidType.enabled")

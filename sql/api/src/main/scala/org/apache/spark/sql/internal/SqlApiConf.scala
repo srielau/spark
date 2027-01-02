@@ -130,7 +130,7 @@ private[sql] object DefaultSqlApiConf extends SqlApiConf {
   override def legacyParameterSubstitutionConstantsOnly: Boolean = false
   override def legacyIdentifierClauseOnly: Boolean = false
   override def timestampNanosTypesEnabled: Boolean = SparkEnvUtils.isTesting
-  override def objectTypeEnabled: Boolean = false
+  override def objectTypeEnabled: Boolean = true
   override def isFileTypeEnabled: Boolean = false
   override def isUuidTypeEnabled: Boolean = false
   override def isVectorTypeEnabled: Boolean = false
